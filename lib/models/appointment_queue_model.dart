@@ -7,7 +7,7 @@ class AppointmentQueueModel {
 
   int get id => data['id'] ?? 0;
 
-  /// คิวรอ/ติดต่อเคาน์เตอร์ ส่งมาเป็น `bookno`; คิวกำลังตรวจ (`queue_channel[].appointment_call_queue`) เป็น `status_tbooknoh`
+  /// ส่วนใหญ่ส่งมาเป็น `bookno`; คิวกำลังตรวจบาง server เป็น `status_tbooknoh`
   String get bookNo => data['bookno'] ?? data['status_tbooknoh'] ?? '';
 
   String get vn => data['vn'] ?? '';
@@ -88,6 +88,9 @@ class AppointmentQueueModel {
   String get tokenTelemed => data['token_telemed'] ?? '';
 
   String get publicQueue => data['public_queue'] ?? '';
+
+  /// เลขที่แสดงบนจอ — `public_queue` ว่างได้ (เช่น "") ใช้ `queue` แทน
+  String get displayQueue => publicQueue.isNotEmpty ? publicQueue : queue;
 
   bool get showDoctorMemo => data['show_doctor_memo'] ?? false;
 

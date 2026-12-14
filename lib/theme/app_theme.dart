@@ -56,7 +56,7 @@ class AppTheme {
   static const Color primaryThemeApp = Color(0xff1d5898);
   static const Color brandTeal = Color(0xff2ba8b5);
 
-  static const String fontFamily = 'Athiti';
+  static const String fontFamily = 'Prompt';
 
   // ══════════════════════════════════════════════════════════════════════════
   // TV SIZING — จอ TV 1080p = 960×540 dp, ดูจากระยะ 2–3 เมตร
@@ -67,6 +67,15 @@ class AppTheme {
     horizontal: 48,
     vertical: 27,
   );
+
+  /// [overscanPadding] ตามแนวจอ — แนวตั้ง (แอปหมุน) ขอบซ้าย/ขวาของภาพคือขอบบน/ล่างของจอจริง
+  static EdgeInsets overscanOf(BuildContext context) =>
+      MediaQuery.orientationOf(context) == Orientation.portrait
+      ? EdgeInsets.symmetric(
+          horizontal: overscanPadding.vertical / 2,
+          vertical: overscanPadding.horizontal / 2,
+        )
+      : overscanPadding;
 
   static const double fieldHeight = 52;
   static const double buttonHeight = 56;

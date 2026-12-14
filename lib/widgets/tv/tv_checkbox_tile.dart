@@ -38,11 +38,17 @@ class TvCheckboxTile extends StatelessWidget {
                   onChanged: (v) => onChanged(v ?? false),
                 ),
               ),
+              // ข้อความยาวกว่าที่ (คิวคู่) → ย่อทั้งบรรทัด ไม่ตัดคำ
               Flexible(
-                child: Text(
-                  label,
-                  style: theme.textTheme.bodyLarge,
-                  overflow: TextOverflow.ellipsis,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    softWrap: false,
+                    style: theme.textTheme.bodyLarge,
+                  ),
                 ),
               ),
             ],

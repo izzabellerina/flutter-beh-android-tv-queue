@@ -10,6 +10,7 @@ import 'package:flutter_android_tv_queue/service/auth_service.dart';
 import 'package:flutter_android_tv_queue/theme/app_theme.dart';
 import 'package:flutter_android_tv_queue/widgets/brand_panel.dart';
 import 'package:flutter_android_tv_queue/widgets/tv/tv_button.dart';
+import 'package:flutter_android_tv_queue/widgets/tv/tv_orientation_toggle.dart';
 import 'package:flutter_android_tv_queue/widgets/tv/tv_theme_toggle.dart';
 import 'package:flutter_android_tv_queue/widgets/tv/tv_checkbox_tile.dart';
 import 'package:flutter_android_tv_queue/widgets/tv/tv_focus_frame.dart';
@@ -84,14 +85,22 @@ class _LoginPageState extends ConsumerState<LoginPage> {
 
   @override
   Widget build(BuildContext context) {
+    final portrait = MediaQuery.orientationOf(context) == Orientation.portrait;
+
+    // แนวนอน: แบรนด์ซ้าย ฟอร์มขวา / แนวตั้ง: แบรนด์บน ฟอร์มล่าง
     return Scaffold(
       body: Padding(
-        padding: AppTheme.overscanPadding,
-        child: Row(
+        padding: AppTheme.overscanOf(context),
+        child: Flex(
+          direction: portrait ? Axis.vertical : Axis.horizontal,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Expanded(flex: 11, child: BrandPanel()),
-            const SizedBox(width: 32),
+            // แนวตั้ง: แผงสูงเท่าเนื้อหา ที่เหลือให้ฟอร์ม
+            if (portrait)
+              const BrandPanel()
+            else
+              const Expanded(flex: 11, child: BrandPanel()),
+            const SizedBox(width: 32, height: 24),
             Expanded(flex: 9, child: Center(child: _buildLoginCard())),
           ],
         ),
@@ -142,6 +151,8 @@ class _LoginPageState extends ConsumerState<LoginPage> {
           child: Text('เข้าสู่ระบบ', style: theme.textTheme.headlineSmall),
         ),
         const TvThemeToggle(),
+        // ปุ่มแนวจอ — ติดตั้งทีวีแนวตั้งได้ตั้งแต่ยังไม่ login
+        const TvOrientationToggle(compact: true),
       ],
     );
   }

@@ -18,6 +18,8 @@ import 'package:flutter_android_tv_queue/pages/queue_display_page.dart';
 import 'package:flutter_android_tv_queue/provider/common_provider.dart';
 import 'package:flutter_android_tv_queue/routes/router_path.dart';
 import 'package:flutter_android_tv_queue/theme/app_theme.dart';
+import 'package:flutter_android_tv_queue/widgets/queue_board/queue_board_view.dart';
+import 'package:flutter_android_tv_queue/widgets/rotated_app.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -39,6 +41,12 @@ void main() {
 
   /// คิวของ channel ที่ 2+ (index → public_queue) — fixture มี 4 channel
   late Map<int, String> otherChannels;
+
+  /// คิวเพิ่มเติมของ channel แรก (1 ช่องเรียกได้หลายคิว)
+  late List<String> moreFirstChannelQueues;
+
+  /// public_queue → created_at ของรายการคิวรอ/ติดต่อเคาน์เตอร์
+  late Map<String, String> createdAts;
 
   /// queue_type → จำนวน queue_channel (ไม่ระบุ = 4 ตาม fixture, เกิน 4 = เติมช่องเพิ่ม)
   late Map<String, int> channelCount;
@@ -85,15 +93,13 @@ void main() {
     data['building_room'] = queueType == 'screening'
         ? {'id': 23, 'name_th': 'ห้องสกรีนนิ่ง', 'name_en': 'Screening Room'}
         : null;
-    // เหมือน production: appointment_call_queue ใช้ status_tbooknoh (ไม่ใช่ bookno)
-    Map<String, dynamic>? call(String? number) => number == null
-        ? null
-        : {
-            'status_tbooknoh': 'BKN-$number',
-            'call_queue_status': 'SERVING',
-            'queue': '${data['prefix']}0001',
-            'public_queue': number,
-          };
+    // เหมือน JSON จริง: appointment_call_queue เป็นอาเรย์
+    Map<String, dynamic> call(String number) => {
+      'bookno': 'BKN-$number',
+      'call_queue_status': 'SERVING',
+      'queue': '${data['prefix']}0001',
+      'public_queue': number,
+    };
 
     final channels = data['queue_channel'] as List;
     final count = channelCount[queueType];
@@ -103,10 +109,13 @@ void main() {
     for (var i = channels.length; i < (count ?? 0); i++) {
       channels.add(channel(id: 100 + i, roomTh: 'ช่อง ${i + 1}'));
     }
-    channels.first['appointment_call_queue'] = call(current[queueType]);
+    channels.first['appointment_call_queue'] = [
+      if (current[queueType] case final number?) call(number),
+      for (final number in moreFirstChannelQueues) call(number),
+    ];
     for (final MapEntry(:key, :value) in otherChannels.entries) {
       if (key < channels.length) {
-        channels[key]['appointment_call_queue'] = call(value);
+        channels[key]['appointment_call_queue'] = [call(value)];
       }
     }
     return response;
@@ -123,7 +132,12 @@ void main() {
       body = {
         'data': [
           for (final q in lists[key] ?? const <String>[])
-            {'bookno': 'BKN-$q', 'queue': q, 'public_queue': q},
+            {
+              'bookno': 'BKN-$q',
+              'queue': q,
+              'public_queue': q,
+              'created_at': createdAts[q],
+            },
         ],
       };
     } else if (url.path.contains('get-last-one-queue-calling-voice-text')) {
@@ -160,9 +174,14 @@ void main() {
     WidgetTester tester, {
     required QueueMode mode,
     required List<QueueSlotSelection> slots,
-    DisplayRotation rotation = DisplayRotation.portraitRight,
+
+    /// null = ค่าที่ย้ายมาจากเวอร์ชันเดิม: คิวเดี่ยวแนวตั้ง, คิวคู่แนวนอน
+    DisplayRotation? rotation,
     bool voiceEnabled = true,
   }) async {
+    rotation ??= mode == QueueMode.single
+        ? DisplayRotation.portraitLeft
+        : DisplayRotation.landscape;
     tester.view.physicalSize = const Size(1920, 1080);
     tester.view.devicePixelRatio = 2;
     addTearDown(tester.view.reset);
@@ -193,9 +212,13 @@ void main() {
           ),
           queueModeProvider.overrideWith((ref) => mode),
           queueSlotsProvider.overrideWith((ref) => slots),
-          displayRotationProvider.overrideWith((ref) => rotation),
+          displayRotationProvider.overrideWith((ref) => rotation!),
         ],
-        child: MaterialApp.router(routerConfig: router, theme: AppTheme.light),
+        child: MaterialApp.router(
+          routerConfig: router,
+          theme: AppTheme.light,
+          builder: RotatedApp.builder,
+        ),
       ),
     );
     router.push(RouterPath.queueDisplay);
@@ -206,6 +229,8 @@ void main() {
   setUp(() {
     current = {'screening': 'LS0001', 'refraction': null};
     otherChannels = {};
+    moreFirstChannelQueues = [];
+    createdAts = {};
     channelCount = {};
     lists = {};
     socketServer = FakeSocketServer();
@@ -280,7 +305,7 @@ void main() {
     },
   );
 
-  testWidgets('คิวเดี่ยวแนวตั้ง → หมุนภาพ 90°', (tester) async {
+  testWidgets('คิวเดี่ยวแนวตั้ง → หมุนภาพซ้าย 90°', (tester) async {
     await pumpDisplay(
       tester,
       mode: QueueMode.single,
@@ -289,23 +314,342 @@ void main() {
       ],
     );
 
-    expect(tester.widget<RotatedBox>(find.byType(RotatedBox)).quarterTurns, 1);
+    expect(tester.widget<RotatedBox>(find.byType(RotatedBox)).quarterTurns, 3);
     expect(find.text('LS0001'), findsOneWidget);
     expect(find.text('SCREENING ROOM'), findsOneWidget);
   });
 
-  testWidgets('คิวเดี่ยวบนทีวีแนวนอน → ไม่หมุน', (tester) async {
+  testWidgets('คิวเดี่ยวแนวตั้ง → บอร์ดเต็มจอ ไม่เว้นขอบ', (tester) async {
     await pumpDisplay(
       tester,
       mode: QueueMode.single,
       slots: [
         QueueSlotSelection(type: type, station: screening, autoRotation: false),
       ],
-      rotation: DisplayRotation.landscape,
+      rotation: DisplayRotation.portraitLeft,
     );
 
-    expect(find.byType(RotatedBox), findsNothing);
+    expect(tester.widget<RotatedBox>(find.byType(RotatedBox)).quarterTurns, 3);
+    // หมุนแล้วบอร์ดกว้าง 540 สูง 960 = เต็มจอ 960×540 พอดี
+    expect(tester.getSize(find.byType(QueueBoardView)), const Size(540, 960));
+  });
+
+  /// คิวคู่ แนวนอน: เทียบตำแหน่งบนจอตรง ๆ ได้
+  Future<void> pumpScreeningDual(WidgetTester tester) => pumpDisplay(
+    tester,
+    mode: QueueMode.dual,
+    slots: [
+      QueueSlotSelection(type: type, station: screening, autoRotation: false),
+      QueueSlotSelection(type: type, station: refraction, autoRotation: false),
+    ],
+  );
+
+  testWidgets(
+    'channel เดียวเรียก 3 คิว → แถวเดียว เรียงซ้ายไปขวา ป้ายชื่อช่องอันเดียว',
+    (tester) async {
+      channelCount = {'screening': 1, 'refraction': 1};
+      moreFirstChannelQueues = ['LS0002', 'LS0005'];
+      await pumpScreeningDual(tester);
+
+      // server ปลอมใส่คิวเพิ่มทั้ง 2 บอร์ด — ดูบอร์ดซ้าย
+      Offset at(String text) => tester.getCenter(find.text(text).first);
+      expect(find.text('ช่อง 1'), findsNWidgets(2));
+      expect(at('LS0002').dx, greaterThan(at('LS0001').dx));
+      expect(at('LS0005').dx, greaterThan(at('LS0002').dx));
+      expect(at('LS0002').dy, moreOrLessEquals(at('LS0001').dy, epsilon: 1));
+      expect(at('LS0005').dy, moreOrLessEquals(at('LS0001').dy, epsilon: 1));
+    },
+  );
+
+  testWidgets('channel เดียวเรียก 2 คิว → เลขไม่ชนกัน มีระยะห่าง', (
+    tester,
+  ) async {
+    channelCount = {'screening': 1, 'refraction': 1};
+    moreFirstChannelQueues = ['C0021'];
+    await pumpScreeningDual(tester);
+
+    // 2 คิวบรรทัดเดียว ตัวอักษรใหญ่จนถูกย่อเต็มช่อง — ของจริง "C0022C0021"
+    final first = tester.getRect(find.text('LS0001').first);
+    final second = tester.getRect(find.text('C0021').first);
+    expect(second.left - first.right, greaterThanOrEqualTo(8));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('เกิน 3 คิว → ขึ้นบรรทัดใหม่ในแถวเดียวกัน ไม่ล้น', (
+    tester,
+  ) async {
+    channelCount = {'screening': 1, 'refraction': 1};
+    moreFirstChannelQueues = ['Q2', 'Q3', 'Q4', 'Q5', 'Q6', 'Q7'];
+    await pumpScreeningDual(tester);
+
+    // server ปลอมใส่คิวเพิ่มทั้ง 2 บอร์ด — ดูบอร์ดซ้าย
+    Offset at(String text) => tester.getCenter(find.text(text).first);
+    expect(at('Q4').dy, greaterThan(at('LS0001').dy));
+    expect(at('Q4').dx, moreOrLessEquals(at('LS0001').dx, epsilon: 1));
+    expect(at('Q7').dy, greaterThan(at('Q4').dy));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('คิวคู่ + การ์ดแพทย์ + ช่องหลายคิว + ช่องอื่น → แสดงครบ ไม่ล้น', (
+    tester,
+  ) async {
+    moreFirstChannelQueues = ['LS0002', 'LS0005'];
+    await pumpDisplay(
+      tester,
+      mode: QueueMode.dual,
+      slots: [
+        for (var i = 0; i < 2; i++)
+          QueueSlotSelection(
+            type: type,
+            station: screening,
+            doctor: doctor,
+            autoRotation: false,
+          ),
+      ],
+    );
+
+    expect(find.text('LS0005'), findsNWidgets(2));
+    expect(find.text('ห้อง 4'), findsNWidgets(2));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'คิวคู่ + การ์ดแพทย์: หัวข้อบรรทัดเดียว ข้อมูลแพทย์ครบ; ไม่มีแพทย์คงเดิม',
+    (tester) async {
+      final exam = QueueConfigModel(
+        data: {'queue_type': 'exam2', 'prefix': '2EX', 'description': 'exam 2'},
+      );
+      await pumpDisplay(
+        tester,
+        mode: QueueMode.dual,
+        slots: [
+          QueueSlotSelection(
+            type: type,
+            station: exam,
+            doctor: doctor,
+            autoRotation: false,
+          ),
+          QueueSlotSelection(
+            type: type,
+            station: screening,
+            autoRotation: false,
+          ),
+        ],
+      );
+
+      Offset at(String text) => tester.getCenter(find.text(text));
+      // มีแพทย์: ไทย + อังกฤษอยู่บรรทัดเดียว, ไม่มีแพทย์: คนละบรรทัด
+      expect(
+        at('กำลังตรวจ').dy,
+        moreOrLessEquals(at('(Providing Care)').dy, epsilon: 4),
+      );
+      expect(at('(Current Queue)').dy, greaterThan(at('คิวปัจจุบัน').dy + 10));
+      expect(
+        at('Dr. Thanawat Kaewphrom').dy,
+        at('License Number : 012556245').dy,
+      );
+      expect(find.text('พญ. ธนวัฒน์ แก้วพรหม'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('คิวเดี่ยว + การ์ดแพทย์: ไม่ย่อ', (tester) async {
+    await pumpDisplay(
+      tester,
+      mode: QueueMode.single,
+      slots: [
+        QueueSlotSelection(
+          type: type,
+          station: screening,
+          doctor: doctor,
+          autoRotation: false,
+        ),
+      ],
+    );
+
+    final board = tester.widget<QueueBoardView>(find.byType(QueueBoardView));
+    expect(board.compact, isFalse);
+    expect(find.text('Dr. Thanawat Kaewphrom'), findsOneWidget);
+  });
+
+  testWidgets('public_queue ว่าง → แสดง queue แทน "-"', (tester) async {
+    channelCount = {'screening': 1};
+    moreFirstChannelQueues = [''];
+    await pumpDisplay(
+      tester,
+      mode: QueueMode.single,
+      slots: [
+        QueueSlotSelection(type: type, station: screening, autoRotation: false),
+      ],
+    );
+
+    expect(find.text('2SCR0001'), findsOneWidget);
+    expect(find.text('-'), findsNothing);
+  });
+
+  testWidgets('คิวที่ 2 ของช่องถูกย้ายไป station อื่น → refresh ทันที', (
+    tester,
+  ) async {
+    channelCount = {'screening': 1};
+    moreFirstChannelQueues = ['LS0002'];
+    await pumpDisplay(
+      tester,
+      mode: QueueMode.single,
+      slots: [
+        QueueSlotSelection(type: type, station: screening, autoRotation: false),
+      ],
+    );
+    expect(find.text('LS0002'), findsOneWidget);
+
+    moreFirstChannelQueues = [];
+    socketServer.last.callQueue(bookNo: 'BKN-LS0002', queue: '2REF0001');
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.pumpAndSettle();
+
+    expect(find.text('LS0002'), findsNothing);
     expect(find.text('LS0001'), findsOneWidget);
+  });
+
+  testWidgets('คิวคู่แนวนอน → ไม่หมุน + 2 บอร์ดซ้าย-ขวาชนขอบจอ', (
+    tester,
+  ) async {
+    await pumpDisplay(
+      tester,
+      mode: QueueMode.dual,
+      slots: [
+        for (final station in [screening, refraction])
+          QueueSlotSelection(type: type, station: station, autoRotation: false),
+      ],
+    );
+
+    expect(tester.widget<RotatedBox>(find.byType(RotatedBox)).quarterTurns, 0);
+    final boards = find.byType(QueueBoardView);
+    expect(tester.getRect(boards.first).left, 0);
+    expect(tester.getRect(boards.first).top, 0);
+    expect(tester.getRect(boards.last).right, 960);
+    expect(tester.getRect(boards.last).bottom, 540);
+  });
+
+  testWidgets('คิวคู่แนวตั้ง → 2 บอร์ดซ้อนบน-ล่าง เต็มความกว้าง', (
+    tester,
+  ) async {
+    await pumpDisplay(
+      tester,
+      mode: QueueMode.dual,
+      rotation: DisplayRotation.portraitLeft,
+      slots: [
+        for (final station in [screening, refraction])
+          QueueSlotSelection(type: type, station: station, autoRotation: false),
+      ],
+    );
+
+    expect(tester.widget<RotatedBox>(find.byType(RotatedBox)).quarterTurns, 3);
+    final boards = find.byType(QueueBoardView);
+    final flex = find.ancestor(of: boards.first, matching: find.byType(Flex));
+    expect(tester.widget<Flex>(flex.first).direction, Axis.vertical);
+    // ภาพหมุนแล้วกว้าง 540 สูง 960 — เส้นคั่น 2 แบ่งที่เหลือคนละครึ่ง
+    expect(tester.getSize(boards.first), const Size(540, 479));
+    expect(tester.getSize(boards.last), const Size(540, 479));
+    expect(find.text('SCREENING ROOM'), findsOneWidget);
+  });
+
+  testWidgets('คิวเดี่ยวแนวนอน → บอร์ดเต็มจอกว้าง ไม่หมุน', (tester) async {
+    await pumpDisplay(
+      tester,
+      mode: QueueMode.single,
+      rotation: DisplayRotation.landscape,
+      slots: [
+        QueueSlotSelection(type: type, station: screening, autoRotation: false),
+      ],
+    );
+
+    expect(tester.widget<RotatedBox>(find.byType(RotatedBox)).quarterTurns, 0);
+    expect(tester.getSize(find.byType(QueueBoardView)), const Size(960, 540));
+    expect(find.text('LS0001'), findsOneWidget);
+  });
+
+  testWidgets('ปุ่มลอยบนจอคิวมีปุ่มแนวจอ: ลูกศรขวาตามภาพ → กดแล้วเป็นแนวนอน', (
+    tester,
+  ) async {
+    await pumpDisplay(
+      tester,
+      mode: QueueMode.single,
+      slots: [
+        QueueSlotSelection(type: type, station: screening, autoRotation: false),
+      ],
+    );
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(QueueDisplayPage)),
+    );
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown); // ปุ่มโผล่
+    await tester.pump();
+    await tester.pump();
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'theme-toggle');
+
+    // ภาพแนวตั้ง (หมุนซ้าย) อยู่ — ขวาในภาพ = ปุ่มแนวจอ (บนจอจริงคือด้านบน)
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.select);
+    await tester.pump();
+
+    expect(container.read(displayRotationProvider), DisplayRotation.landscape);
+    expect(tester.widget<RotatedBox>(find.byType(RotatedBox)).quarterTurns, 0);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getString('DISPLAY_ROTATION'), 'landscape');
+  });
+
+  testWidgets('ป้ายสถานะ: ห้องตรวจ = กำลังตรวจ, station อื่น = คิวปัจจุบัน', (
+    tester,
+  ) async {
+    final exam = QueueConfigModel(
+      data: {'queue_type': 'exam2', 'prefix': '2EX', 'description': 'exam 2'},
+    );
+    await pumpDisplay(
+      tester,
+      mode: QueueMode.dual,
+      slots: [
+        QueueSlotSelection(type: type, station: exam, autoRotation: false),
+        QueueSlotSelection(type: type, station: screening, autoRotation: false),
+      ],
+    );
+
+    expect(find.text('กำลังตรวจ'), findsOneWidget);
+    expect(find.text('(Providing Care)'), findsOneWidget);
+    expect(find.text('คิวปัจจุบัน'), findsOneWidget);
+    expect(find.text('(Current Queue)'), findsOneWidget);
+    expect(
+      tester.getCenter(find.text('กำลังตรวจ')).dx,
+      lessThan(tester.getCenter(find.text('คิวปัจจุบัน')).dx),
+    );
+  });
+
+  testWidgets('คิวรอ/ติดต่อเคาน์เตอร์เรียงตาม created_at เก่า → ใหม่', (
+    tester,
+  ) async {
+    // ลำดับและเวลาจริงจาก production: API ส่งมาใหม่ → เก่า
+    lists['2SCR|CALLING'] = ['C0031', 'C0034', 'C0036'];
+    lists['2SCR|DENIED'] = ['D0002', 'D0001'];
+    createdAts = {
+      'C0031': '2026-10-28T06:18:59.666933Z',
+      'C0034': '2026-10-28T01:54:49.430237Z',
+      'C0036': '2026-10-14T06:40:30.700528Z',
+      'D0002': '2026-10-28T02:00:00Z',
+      'D0001': '2026-10-27T02:00:00Z',
+    };
+    await pumpDisplay(
+      tester,
+      mode: QueueMode.dual,
+      slots: [
+        for (final station in [screening, refraction])
+          QueueSlotSelection(type: type, station: station, autoRotation: false),
+      ],
+    );
+
+    double x(String text) => tester.getCenter(find.text(text)).dx;
+    expect(x('C0036'), lessThan(x('C0034')));
+    expect(x('C0034'), lessThan(x('C0031')));
+    expect(x('D0001'), lessThan(x('D0002')));
   });
 
   testWidgets('socket เรียกคิว → refresh → เลขกำลังตรวจเปลี่ยน', (
@@ -383,9 +727,9 @@ void main() {
       expect(find.text('LS0005'), findsOneWidget);
       expect(find.text('-'), findsNWidgets(2));
 
-      // เรียงตาม queue_channel (หมุน 90° → ลำดับบนลงล่างอยู่บนแกน x ของจอ)
+      // เรียงตาม queue_channel (หมุนซ้าย 90° → บนลงล่างในภาพ = ซ้ายไปขวาบนจอจริง)
       Offset at(String text) => tester.getCenter(find.text(text).first);
-      expect(at('ห้อง 4').dx, lessThan(at('ช่อง 1').dx));
+      expect(at('ห้อง 4').dx, greaterThan(at('ช่อง 1').dx));
       // เลขคิวกับชื่อช่องอยู่แถวเดียวกัน
       expect(at('LS0001').dx, moreOrLessEquals(at('ช่อง 1').dx, epsilon: 2));
     },
@@ -522,23 +866,83 @@ void main() {
     },
   );
 
-  testWidgets('คิวรอเกินที่ → แสดงเท่าที่พอ + "+N"', (tester) async {
-    lists['2SCR|CALLING'] = [
-      for (var i = 1; i <= 11; i++) 'Q${i.toString().padLeft(3, '0')}',
-    ];
+  List<String> numbered(int count) => [
+    for (var i = 1; i <= count; i++) 'Q${i.toString().padLeft(3, '0')}',
+  ];
+
+  testWidgets('คิวรอเกิน 6: เห็นครบ ไม่มี "+N" ตัวเล็กลง กล่องสูงเท่าเดิม', (
+    tester,
+  ) async {
+    lists['2SCR|CALLING'] = numbered(6);
     await pumpDisplay(
       tester,
-      mode: QueueMode.single,
+      mode: QueueMode.dual,
       slots: [
-        QueueSlotSelection(type: type, station: screening, autoRotation: false),
+        for (final station in [screening, refraction])
+          QueueSlotSelection(type: type, station: station, autoRotation: false),
       ],
     );
 
-    // คิวเดี่ยว: คิวรอ 3 แถว × 3 = 9 ช่อง → 8 คิว + "+3"
-    expect(find.text('Q008'), findsOneWidget);
-    expect(find.text('Q009'), findsNothing);
-    expect(find.text('+3'), findsOneWidget);
+    double fontOf(String text) =>
+        tester.widget<Text>(find.text(text)).style!.fontSize!;
+    double counterTitleY() => tester
+        .getCenter(find.text('ติดต่อเคาน์เตอร์ (Contact Counter)').first)
+        .dy;
+    final fullSize = fontOf('Q001');
+    final titleY = counterTitleY();
+    expect(find.text('Q006'), findsOneWidget);
+
+    lists['2SCR|CALLING'] = numbered(7);
+    socketServer.last.callQueue(bookNo: 'BKN-Q007', queue: '2SCR0007');
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Q007'), findsOneWidget);
+    expect(find.textContaining('+'), findsNothing);
+    expect(fontOf('Q001'), lessThan(fullSize));
+    expect(counterTitleY(), moreOrLessEquals(titleY, epsilon: 1));
+    expect(tester.takeException(), isNull);
   });
+
+  testWidgets('คิวคู่: เกิน 30 คิว = ขนาดเล็กสุด + "+N"', (tester) async {
+    lists['2SCR|CALLING'] = numbered(31);
+    await pumpDisplay(
+      tester,
+      mode: QueueMode.dual,
+      slots: [
+        for (final station in [screening, refraction])
+          QueueSlotSelection(type: type, station: station, autoRotation: false),
+      ],
+    );
+
+    expect(find.text('Q029'), findsOneWidget);
+    expect(find.text('Q030'), findsNothing);
+    expect(find.text('+2'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'คิวเดี่ยว: กล่องคิวรอ 3 แถว เริ่มย่อหลัง 9 คิว, เกิน 36 = "+N"',
+    (tester) async {
+      lists['2SCR|CALLING'] = numbered(37);
+      await pumpDisplay(
+        tester,
+        mode: QueueMode.single,
+        slots: [
+          QueueSlotSelection(
+            type: type,
+            station: screening,
+            autoRotation: false,
+          ),
+        ],
+      );
+
+      // 3 แถว × 3 → ขยายได้ถึง 6 แถว × 6 = 36 ช่อง → 35 คิว + "+2"
+      expect(find.text('Q035'), findsOneWidget);
+      expect(find.text('Q036'), findsNothing);
+      expect(find.text('+2'), findsOneWidget);
+    },
+  );
 
   testWidgets(
     'ปุ่มสลับโหมด: ซ่อนไว้ → กดรีโมท = โผล่ + focus → OK สลับ → ไม่กด 5 วิหาย; Back ยังกลับได้',

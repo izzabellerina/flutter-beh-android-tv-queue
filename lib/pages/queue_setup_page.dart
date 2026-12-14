@@ -1,17 +1,18 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_android_tv_queue/enum/display_rotation.dart';
 import 'package:flutter_android_tv_queue/enum/queue_mode.dart';
 import 'package:flutter_android_tv_queue/controller/queue_voice_announcer.dart';
 import 'package:flutter_android_tv_queue/helper/queue_setup_helper.dart';
 import 'package:flutter_android_tv_queue/helper/queue_voice_helper.dart';
 import 'package:flutter_android_tv_queue/helper/shared_preference_helper.dart';
 import 'package:flutter_android_tv_queue/provider/common_provider.dart';
+import 'package:flutter_android_tv_queue/routes/app_route_observer.dart';
 import 'package:flutter_android_tv_queue/routes/router_path.dart';
 import 'package:flutter_android_tv_queue/theme/app_theme.dart';
+import 'package:flutter_android_tv_queue/widgets/app_version_text.dart';
 import 'package:flutter_android_tv_queue/widgets/queue_slot_form.dart';
 import 'package:flutter_android_tv_queue/widgets/tv/tv_button.dart';
+import 'package:flutter_android_tv_queue/widgets/tv/tv_orientation_toggle.dart';
 import 'package:flutter_android_tv_queue/widgets/tv/tv_theme_toggle.dart';
-import 'package:flutter_android_tv_queue/widgets/tv/tv_select_field.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -24,8 +25,15 @@ class QueueSetupPage extends ConsumerStatefulWidget {
 }
 
 class _QueueSetupPageState extends ConsumerState<QueueSetupPage>
-    with QueueVoiceMixin {
+    with QueueVoiceMixin, RouteAware {
   final _startFocus = FocusNode(debugLabel: 'start');
+
+  /// สลับแนวจอ = ปุ่มย้ายจากแถวไปอยู่ใน Wrap — GlobalKey ย้ายทั้ง state/focus ไปด้วย
+  /// (กดซ้ำต่อได้เลยจนภาพตั้งตรง)
+  final _orientationKey = GlobalKey(debugLabel: 'orientation-toggle');
+
+  /// เพิ่มทุกครั้งที่ Back กลับมาจากหน้าคิว → ฟอร์มโหลดรายชื่อใหม่
+  int _refreshToken = 0;
   String? _errorText;
 
   /// ข้อความสถานะทั่วไป (ไม่ใช่ error) เช่น ผลทดสอบเสียง
@@ -33,11 +41,23 @@ class _QueueSetupPageState extends ConsumerState<QueueSetupPage>
   QueueVoiceAnnouncer? _testAnnouncer;
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final route = ModalRoute.of(context);
+    if (route is PageRoute) routeObserver.subscribe(this, route);
+  }
+
+  @override
   void dispose() {
+    routeObserver.unsubscribe(this);
     _startFocus.dispose();
     _testAnnouncer?.dispose();
     super.dispose();
   }
+
+  /// Back จากหน้าคิว — เว็บอาจเปลี่ยนหมอใน station ไปแล้ว
+  @override
+  void didPopNext() => setState(() => _refreshToken++);
 
   void _toggleVoice() {
     final notifier = ref.read(voiceEnabledProvider.notifier);
@@ -101,170 +121,198 @@ class _QueueSetupPageState extends ConsumerState<QueueSetupPage>
     context.push(RouterPath.queueDisplay);
   }
 
-  Future<void> _pickRotation() async {
-    final selected = ref.read(displayRotationProvider);
-    final result = await showTvSelectSheet<DisplayRotation>(
-      context: context,
-      title: 'การวางจอ',
-      load: () async => DisplayRotation.values,
-      labelOf: (r) => r.label,
-      subtitleOf: (r) => r.isPortrait
-          ? 'ทีวีติดตั้งแนวตั้ง — ลองข้างไหนก็ได้ที่ภาพตั้งตรง'
-          : 'ทีวีติดตั้งแนวนอน',
-      isSelected: (r) => r == selected,
-    );
-
-    final rotation = result?.value;
-    if (rotation != null) {
-      ref.read(displayRotationProvider.notifier).state = rotation;
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final mode = ref.watch(queueModeProvider);
-    final voiceEnabled = ref.watch(voiceEnabledProvider);
+    final portrait = MediaQuery.orientationOf(context) == Orientation.portrait;
 
     return Scaffold(
       body: Padding(
-        padding: AppTheme.overscanPadding,
+        padding: AppTheme.overscanOf(context),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            // Go Back อยู่บน (ไม่ใช่ล่างซ้ายตามรูป) — ไม่งั้นกดลงจากคอลัมน์ซ้าย
-            // focus จะไปโดน Go Back แทนปุ่ม "เริ่มแสดงคิว"
-            Row(
-              children: [
-                const TvBackButton(),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    'เลือกคิว · ${mode.label}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.headlineSmall,
-                  ),
-                ),
-                TvTextButton(
-                  icon: voiceEnabled ? Icons.volume_up : Icons.volume_off,
-                  text: voiceEnabled ? 'เสียง: เปิด' : 'เสียง: ปิด',
-                  onPressed: _toggleVoice,
-                ),
-                const SizedBox(width: 8),
-                TvTextButton(
-                  icon: Icons.campaign_outlined,
-                  text: 'ทดสอบเสียง',
-                  onPressed: _testVoice,
-                ),
-                const SizedBox(width: 8),
-                const TvThemeToggle(compact: true),
-              ],
+            // ห่อด้วย key คงที่ — แถวบน/ล่างเปลี่ยนชนิดตามแนวจอ แต่ฟอร์มตรงกลางต้องไม่ถูกสร้างใหม่
+            // (cache รายการ/ที่เลือกในฟอร์มอยู่ครบ)
+            KeyedSubtree(
+              key: const ValueKey('top-bar'),
+              child: _buildTopBar(theme, mode, portrait),
             ),
-            const SizedBox(height: 12),
+            SizedBox(height: portrait ? 8 : 12),
             Expanded(
               child: mode == QueueMode.single
-                  ? Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        SizedBox(
-                          width: 480,
-                          child: _FormCard(
-                            child: const QueueSlotForm(
-                              index: 0,
-                              autofocus: true,
-                            ),
+                  ? Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 480),
+                        child: _FormCard(
+                          child: QueueSlotForm(
+                            index: 0,
+                            autofocus: true,
+                            refreshToken: _refreshToken,
                           ),
                         ),
-                        const SizedBox(width: 24),
-                        // คิวเดี่ยว = ทีวีแนวตั้ง (คิวคู่แนวนอนเสมอ)
-                        SizedBox(
-                          width: 320,
-                          child: TvSelectField(
-                            label: 'จอ',
-                            labelWidth: 48,
-                            valueText: ref.watch(displayRotationProvider).label,
-                            placeholder: '',
-                            onPressed: _pickRotation,
-                          ),
-                        ),
-                      ],
+                      ),
                     )
-                  : Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                  // คิวคู่: แนวนอน = ซ้าย-ขวา, แนวตั้ง = บน-ล่าง (ตรงกับจอคิว)
+                  : Flex(
+                      direction: portrait ? Axis.vertical : Axis.horizontal,
+                      crossAxisAlignment: portrait
+                          ? CrossAxisAlignment.stretch
+                          : CrossAxisAlignment.start,
                       children: [
                         Expanded(
                           child: _FormCard(
-                            child: const QueueSlotForm(
+                            child: QueueSlotForm(
                               index: 0,
                               title: 'คิวที่ 1',
                               autofocus: true,
+                              refreshToken: _refreshToken,
                             ),
                           ),
                         ),
-                        const SizedBox(width: 24),
+                        const SizedBox(width: 24, height: 12),
                         Expanded(
                           child: _FormCard(
-                            child: const QueueSlotForm(
+                            child: QueueSlotForm(
                               index: 1,
                               title: 'คิวที่ 2',
+                              refreshToken: _refreshToken,
                             ),
                           ),
                         ),
                       ],
                     ),
             ),
-            const SizedBox(height: 12),
-            _buildBottomBar(theme),
+            SizedBox(height: portrait ? 8 : 12),
+            KeyedSubtree(
+              key: const ValueKey('bottom-bar'),
+              child: _buildBottomBar(theme, portrait),
+            ),
           ],
         ),
       ),
     );
   }
 
-  Widget _buildBottomBar(ThemeData theme) {
-    return Row(
-      children: [
-        Expanded(
-          child: _errorText == null
-              ? Text(
-                  _statusText ?? '',
-                  textAlign: TextAlign.end,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: TvColors.of(context).mutedText,
-                  ),
-                )
-              : Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    Icon(Icons.error_outline, color: theme.colorScheme.error),
-                    const SizedBox(width: 8),
-                    Flexible(
-                      child: Text(
-                        _errorText!,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodyMedium?.copyWith(
-                          color: theme.colorScheme.error,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
+  /// Go Back อยู่บน (ไม่ใช่ล่างซ้ายตามรูป) — ไม่งั้นกดลงจากคอลัมน์ซ้าย
+  /// focus จะไปโดน Go Back แทนปุ่ม "เริ่มแสดงคิว"
+  /// แนวตั้งจอแคบ: ปุ่มตั้งค่าขึ้นบรรทัดที่ 2
+  Widget _buildTopBar(ThemeData theme, QueueMode mode, bool portrait) {
+    final voiceEnabled = ref.watch(voiceEnabledProvider);
+    final heading = [
+      const TvBackButton(),
+      const SizedBox(width: 8),
+      Expanded(
+        child: Text(
+          'เลือกคิว · ${mode.label}',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: theme.textTheme.headlineSmall,
         ),
-        const SizedBox(width: 16),
-        SizedBox(
-          width: 260,
-          child: TvButton(
-            text: 'เริ่มแสดงคิว',
-            focusNode: _startFocus,
-            onPressed: _start,
-          ),
+      ),
+    ];
+    final actions = [
+      TvTextButton(
+        icon: voiceEnabled ? Icons.volume_up : Icons.volume_off,
+        text: voiceEnabled ? 'เสียง: เปิด' : 'เสียง: ปิด',
+        onPressed: _toggleVoice,
+      ),
+      const SizedBox(width: 4),
+      TvTextButton(
+        icon: Icons.campaign_outlined,
+        text: 'ทดสอบเสียง',
+        onPressed: _testVoice,
+      ),
+      const SizedBox(width: 4),
+      const TvThemeToggle(compact: true),
+      TvOrientationToggle(key: _orientationKey, compact: true),
+    ];
+
+    if (!portrait) return Row(children: [...heading, ...actions]);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(children: heading),
+        const SizedBox(height: 4),
+        // ปุ่มกว้างรวมเกินจอแคบ — ขึ้นบรรทัดใหม่ได้
+        Wrap(
+          alignment: WrapAlignment.end,
+          spacing: 4,
+          runSpacing: 4,
+          children: [
+            for (final action in actions)
+              if (action is! SizedBox) action,
+          ],
         ),
       ],
     );
+  }
+
+  /// แนวตั้งจอแคบ: ข้อความแยกบรรทัดบนปุ่ม — error ยาว ๆ ไม่ถูกตัด
+  Widget _buildBottomBar(ThemeData theme, bool portrait) {
+    final message = _buildMessage(theme);
+    final start = SizedBox(
+      width: 260,
+      child: TvButton(
+        text: 'เริ่มแสดงคิว',
+        focusNode: _startFocus,
+        onPressed: _start,
+      ),
+    );
+
+    if (portrait) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // ไม่มีข้อความ = ไม่จองบรรทัด — จอแนวตั้งคิวคู่ที่เหลือให้ฟอร์มน้อย
+          if (_errorText != null || (_statusText ?? '').isNotEmpty) ...[
+            message,
+            const SizedBox(height: 8),
+          ],
+          Row(children: [const AppVersionText(), const Spacer(), start]),
+        ],
+      );
+    }
+    return Row(
+      children: [
+        const AppVersionText(),
+        const SizedBox(width: 16),
+        Expanded(child: message),
+        const SizedBox(width: 16),
+        start,
+      ],
+    );
+  }
+
+  Widget _buildMessage(ThemeData theme) {
+    return _errorText == null
+        ? Text(
+            _statusText ?? '',
+            textAlign: TextAlign.end,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: TvColors.of(context).mutedText,
+            ),
+          )
+        : Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              Icon(Icons.error_outline, color: theme.colorScheme.error),
+              const SizedBox(width: 8),
+              Flexible(
+                child: Text(
+                  _errorText!,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: theme.colorScheme.error,
+                  ),
+                ),
+              ),
+            ],
+          );
   }
 }
 

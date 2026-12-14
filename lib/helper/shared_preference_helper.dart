@@ -11,7 +11,6 @@ typedef SavedCredentials = ({String username, String password});
 typedef SavedQueueSetup = ({
   QueueMode mode,
   List<QueueSlotSelection> slots,
-  DisplayRotation rotation,
   bool voiceEnabled,
 });
 
@@ -22,6 +21,7 @@ class SharedPreferenceHelper {
   static const _keyPassword = "PASSWORD";
   static const _keyThemeMode = "THEME_MODE";
   static const _keyQueueSetup = "QUEUE_SETUP";
+  static const _keyDisplayRotation = "DISPLAY_ROTATION";
 
   static const _secureStorage = FlutterSecureStorage();
 
@@ -67,15 +67,7 @@ class SharedPreferenceHelper {
       final slots = List.from(json['slots'] ?? [])
           .map((e) => QueueSlotSelection.fromJson(Map.from(e)))
           .toList();
-      final rotation =
-          DisplayRotation.values.asNameMap()[json['rotation']] ??
-          DisplayRotation.portraitRight;
-      return (
-        mode: mode,
-        slots: slots,
-        rotation: rotation,
-        voiceEnabled: json['voice'] != false,
-      );
+      return (mode: mode, slots: slots, voiceEnabled: json['voice'] != false);
     } on FormatException {
       return null;
     } on TypeError {
@@ -89,11 +81,54 @@ class SharedPreferenceHelper {
       _keyQueueSetup,
       jsonEncode({
         'mode': setup.mode.name,
-        'rotation': setup.rotation.name,
         'voice': setup.voiceEnabled,
         'slots': setup.slots.map((e) => e.toJson()).toList(),
       }),
     );
+  }
+
+  // ══════════════════════════════════════════════════════════════════════════
+  // DISPLAY ROTATION — แนวจอของทั้งแอป
+  // ══════════════════════════════════════════════════════════════════════════
+
+  /// ยังไม่เคยบันทึก (อัปเดตจากเวอร์ชันที่แนวจอผูกกับโหมด) → ย้ายค่าครั้งเดียวแล้วบันทึกทันที
+  /// (ไม่งั้นกด "เริ่มแสดงคิว" ซึ่งเขียน QUEUE_SETUP ใหม่ไม่มีแนวจอ แล้วเปิดเครื่องรอบหน้าจะได้ค่าอื่น)
+  /// - คิวเดี่ยว = แนวตั้ง (แอป 1.0.x คิวเดี่ยวเป็นแนวตั้งเสมอ — มีแนวตั้งแบบเดียวแล้ว)
+  /// - คิวคู่ / ติดตั้งใหม่ = แนวนอน
+  static Future<DisplayRotation> getDisplayRotation() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_keyDisplayRotation);
+    final saved = DisplayRotation.fromName(raw);
+    if (saved != null) {
+      // ค่าเก่าที่เลิกใช้ (หมุนขวา) → เขียนทับเป็นค่าปัจจุบัน
+      if (saved.name != raw) {
+        await prefs.setString(_keyDisplayRotation, saved.name);
+      }
+      return saved;
+    }
+
+    final migrated = _legacyRotation(prefs.getString(_keyQueueSetup));
+    await prefs.setString(_keyDisplayRotation, migrated.name);
+    return migrated;
+  }
+
+  static DisplayRotation _legacyRotation(String? rawSetup) {
+    if (rawSetup == null) return DisplayRotation.landscape;
+    try {
+      final json = Map.from(jsonDecode(rawSetup));
+      return json['mode'] == QueueMode.single.name
+          ? DisplayRotation.portraitLeft
+          : DisplayRotation.landscape;
+    } on FormatException {
+      return DisplayRotation.landscape;
+    } on TypeError {
+      return DisplayRotation.landscape;
+    }
+  }
+
+  static Future<void> setDisplayRotation(DisplayRotation rotation) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_keyDisplayRotation, rotation.name);
   }
 
   // ══════════════════════════════════════════════════════════════════════════

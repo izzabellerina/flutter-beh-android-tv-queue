@@ -36,11 +36,16 @@ class QueueChannelModel {
   QueueRoomModel get queueRoom =>
       QueueRoomModel(data: data['queue_room'] ?? {});
 
-  /// คิวที่ช่องนี้กำลังเรียกอยู่ (null = ยังไม่มี) — เป็น object ไม่ใช่ String
-  AppointmentQueueModel? get appointmentCallQueue =>
-      data['appointment_call_queue'] is Map
-      ? AppointmentQueueModel(data: data['appointment_call_queue'])
-      : null;
+  /// คิวที่ช่องนี้กำลังเรียกอยู่ (ว่าง = ยังไม่มี) — 1 ช่องเรียกได้หลายคิว
+  /// รับ object เดี่ยวด้วย เผื่อ server บางตัวยังไม่อัปเดตเป็นอาเรย์
+  List<AppointmentQueueModel> get appointmentCallQueues {
+    final value = data['appointment_call_queue'];
+    final items = value is List ? value : [value];
+    return [
+      for (final item in items)
+        if (item is Map) AppointmentQueueModel(data: item),
+    ];
+  }
 
   List<QueueConfigScheduleModel> get queueConfigSchedule =>
       List.from(data['queue_config_schedule'] ?? [])
