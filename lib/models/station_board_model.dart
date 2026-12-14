@@ -2,6 +2,9 @@ import 'package:flutter_android_tv_queue/models/appointment_queue_model.dart';
 import 'package:flutter_android_tv_queue/models/queue_config_call_queue_model.dart';
 import 'package:flutter_android_tv_queue/models/queue_config_model.dart';
 
+/// 1 ช่อง + คิวที่ช่องนั้นกำลังเรียก (ว่าง = ยังไม่มีคิว)
+typedef ChannelQueues = ({String channel, List<AppointmentQueueModel> queues});
+
 /// ข้อมูลที่จอแสดงสำหรับ 1 station ณ เวลาหนึ่ง
 class StationBoardModel {
   final QueueConfigModel station;
@@ -20,23 +23,49 @@ class StationBoardModel {
     required this.counter,
   });
 
-  /// กำลังตรวจแบบช่องเดียว = queue_channel[0].appointment_call_queue — หลายช่องใช้ [currents]
-  AppointmentQueueModel? get current {
-    final channels = callQueue.queueChannel;
-    return channels.isEmpty ? null : channels.first.appointmentCallQueue;
-  }
+  /// คิวของจอแบบเลขใหญ่ (ช่องเดียว คิวเดียว) — แบบอื่นใช้ [currents]
+  AppointmentQueueModel? get current => _serving.firstOrNull;
 
-  /// กำลังตรวจทุกช่อง ตามลำดับ queue_channel — queue null = ช่องนั้นยังไม่มีคิว
-  List<({String channel, AppointmentQueueModel? queue})> get currents => [
+  /// กำลังตรวจช่องละ 1 รายการ ตามลำดับ queue_channel
+  List<ChannelQueues> get currents => [
     for (final c in callQueue.queueChannel)
-      (channel: c.queueRoom.nameTh, queue: c.appointmentCallQueue),
+      (channel: c.queueRoom.nameTh, queues: c.appointmentCallQueues),
   ];
 
-  /// queue_channel มากกว่า 1 → จอแสดงเป็นรายการ เลขคิว + ชื่อช่อง
-  bool get hasMultipleChannels => callQueue.queueChannel.length > 1;
+  /// หลายช่อง หรือช่องเดียวมีหลายคิว → จอแสดงเป็นรายการ เลขคิว + ชื่อช่อง
+  bool get showsChannelList {
+    final channels = currents;
+    return channels.length > 1 || channels.any((c) => c.queues.length > 1);
+  }
+
+  /// ห้องตรวจ (exam2, exam3 …) — queue_category/TYPE แยกไม่ได้ (กลุ่มเดียวกันมี dilate, treatement ด้วย)
+  bool get isExamRoom => station.queueType.startsWith('exam');
+
+  String get currentLabelTh => isExamRoom ? 'กำลังตรวจ' : 'คิวปัจจุบัน';
+
+  String get currentLabelEn => isExamRoom ? 'Providing Care' : 'Current Queue';
+
+  /// คิวรอ/ติดต่อเคาน์เตอร์ เรียงตาม created_at เก่า → ใหม่ (API ส่งมาใหม่ → เก่า)
+  /// ไม่มี created_at ไว้ท้าย, เท่ากันเรียงด้วย public_queue
+  static List<AppointmentQueueModel> oldestFirst(
+    List<AppointmentQueueModel> items,
+  ) {
+    int compare(AppointmentQueueModel a, AppointmentQueueModel b) {
+      final (at, bt) = (a.createdAt, b.createdAt);
+      final byTime = switch ((at, bt)) {
+        (null, null) => 0,
+        (null, _) => 1,
+        (_, null) => -1,
+        (_, _) => at!.compareTo(bt!),
+      };
+      return byTime != 0 ? byTime : a.publicQueue.compareTo(b.publicQueue);
+    }
+
+    return [...items]..sort(compare);
+  }
 
   Iterable<AppointmentQueueModel> get _serving =>
-      currents.map((e) => e.queue).nonNulls;
+      currents.expand((e) => e.queues);
 
   /// prefix สำหรับเทียบกับ `data.queue` ของ socket เช่น "2SCR"
   String get queuePrefix =>
@@ -47,7 +76,7 @@ class StationBoardModel {
 
   /// ใช้เทียบว่าข้อมูลเปลี่ยนไหมหลัง fetch ซ้ำ
   String get signature => [
-    currents.map((e) => e.queue?.bookNo ?? '-').join(','),
+    currents.map((e) => e.queues.map((q) => q.bookNo).join('+')).join(','),
     waiting.map((e) => e.bookNo).join(','),
     counter.map((e) => e.bookNo).join(','),
   ].join('|');

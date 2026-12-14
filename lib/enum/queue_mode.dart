@@ -1,3 +1,4 @@
+/// โหมดจอคิว — แนวจอไม่ผูกกับโหมด (เลือกแยกด้วยปุ่มแนวจอ ดู DisplayRotation)
 enum QueueMode {
   single(slotCount: 1, label: 'คิวเดี่ยว', description: 'แสดง 1 คิว เต็มจอ'),
   dual(

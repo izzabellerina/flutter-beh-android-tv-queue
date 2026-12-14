@@ -7,7 +7,7 @@ import 'package:flutter_android_tv_queue/provider/common_provider.dart';
 import 'package:flutter_android_tv_queue/routes/app_router.dart';
 import 'package:flutter_android_tv_queue/service/configuration.dart';
 import 'package:flutter_android_tv_queue/theme/app_theme.dart';
-import 'package:flutter_android_tv_queue/widgets/tv/tv_traversal_policy.dart';
+import 'package:flutter_android_tv_queue/widgets/rotated_app.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/date_symbol_data_local.dart';
 
@@ -22,10 +22,14 @@ void main() async {
       FocusHighlightStrategy.alwaysTraditional;
 
   final themeMode = await SharedPreferenceHelper.getThemeMode();
+  final rotation = await SharedPreferenceHelper.getDisplayRotation();
 
   runApp(
     ProviderScope(
-      overrides: [themeModeProvider.overrideWith((ref) => themeMode)],
+      overrides: [
+        themeModeProvider.overrideWith((ref) => themeMode),
+        displayRotationProvider.overrideWith((ref) => rotation),
+      ],
       child: const MyApp(),
     ),
   );
@@ -40,7 +44,8 @@ class MyApp extends ConsumerWidget {
       title: 'BEH TV Queue',
       debugShowCheckedModeBanner: false,
       routerConfig: AppRouter.router,
-      builder: TvTraversalPolicy.builder,
+      // หมุนทั้งแอปตามแนวจอ + ลูกศรรีโมทตามทิศที่เห็น
+      builder: RotatedApp.builder,
       theme: AppTheme.light,
       darkTheme: AppTheme.dark,
       themeMode: ref.watch(themeModeProvider),

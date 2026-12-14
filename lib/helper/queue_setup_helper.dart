@@ -7,7 +7,6 @@ class QueueSetupHelper {
   /// ใส่ค่าที่บันทึกไว้ลง provider (จำนวนชุดตามโหมดเสมอ)
   static void apply(WidgetRef ref, SavedQueueSetup saved) {
     ref.read(queueModeProvider.notifier).state = saved.mode;
-    ref.read(displayRotationProvider.notifier).state = saved.rotation;
     ref.read(voiceEnabledProvider.notifier).state = saved.voiceEnabled;
     ref.read(queueSlotsProvider.notifier).state = [
       for (var i = 0; i < saved.mode.slotCount; i++)
@@ -18,7 +17,6 @@ class QueueSetupHelper {
   static SavedQueueSetup current(WidgetRef ref) => (
     mode: ref.read(queueModeProvider),
     slots: ref.read(queueSlotsProvider),
-    rotation: ref.read(displayRotationProvider),
     voiceEnabled: ref.read(voiceEnabledProvider),
   );
 

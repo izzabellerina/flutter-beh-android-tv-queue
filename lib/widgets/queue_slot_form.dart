@@ -21,11 +21,15 @@ class QueueSlotForm extends ConsumerStatefulWidget {
   final String? title;
   final bool autofocus;
 
+  /// เปลี่ยนค่า = โหลดรายการใหม่ + เช็คหมอที่เลือกไว้ (Back กลับมาจากหน้าคิว)
+  final int refreshToken;
+
   const QueueSlotForm({
     super.key,
     required this.index,
     this.title,
     this.autofocus = false,
+    this.refreshToken = 0,
   });
 
   @override
@@ -47,6 +51,38 @@ class _QueueSlotFormState extends ConsumerState<QueueSlotForm> {
     final slots = [...notifier.state];
     slots[widget.index] = change(slots[widget.index]);
     notifier.state = slots;
+  }
+
+  @override
+  void didUpdateWidget(QueueSlotForm oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.refreshToken != oldWidget.refreshToken) _refresh();
+  }
+
+  /// เว็บอาจเปลี่ยนหมอใน station ระหว่างจอแสดงคิว → ล้าง cache ทั้งหมด
+  /// แล้วเช็คหมอที่เลือกไว้กับรายชื่อใหม่: ไม่อยู่แล้ว = ล้าง, โหลดพลาด = คงไว้
+  Future<void> _refresh() async {
+    _types.clear();
+    _stations.clear();
+    _doctors.clear();
+
+    final station = _slot.station;
+    if (station == null) return;
+
+    final List<ScheduledDoctor> doctors;
+    try {
+      doctors = await _loadDoctors(station.queueType);
+    } catch (_) {
+      return;
+    }
+    // ระหว่างโหลด ผู้ใช้อาจเปลี่ยน station/หมอไปแล้ว
+    final slot = mounted ? _slot : null;
+    if (slot?.station?.queueType != station.queueType) return;
+    final emp = slot?.doctor?.emp;
+    if (emp == null) return;
+
+    final match = doctors.where((d) => d.employee.emp == emp).firstOrNull;
+    _update((s) => s.selectDoctor(match?.employee));
   }
 
   // ══════════════════════════════════════════════════════════════════════════
@@ -162,23 +198,10 @@ class _QueueSlotFormState extends ConsumerState<QueueSlotForm> {
   Future<void> _pickDoctor() async {
     final queueType = _slot.station!.queueType;
     final selectedEmp = _slot.doctor?.emp;
-    final date = QueueDate.today();
     final result = await showTvSelectSheet<ScheduledDoctor>(
       context: context,
       title: 'เลือก DOCTOR',
-      load: () => _memo(_doctors, '$queueType|$date', () async {
-        final response =
-            await CustomerService.getOneQueueConfigCallQueueByQueueType(
-              context,
-              queueType: queueType,
-              date: date,
-              client: ref.read(httpClientProvider),
-            );
-        if (response.responseEnum != ResponseEnum.success) {
-          throw Exception('getOneQueueConfigCallQueueByQueueType failed');
-        }
-        return response.data.scheduledDoctors;
-      }),
+      load: () => _loadDoctors(queueType),
       labelOf: (d) => d.employee.fullnameWithMid,
       subtitleOf: (d) => d.rooms.join(', '),
       leadingOf: (d) => DoctorAvatar(path: d.employee.avatarImagePath),
@@ -195,6 +218,24 @@ class _QueueSlotFormState extends ConsumerState<QueueSlotForm> {
   // ══════════════════════════════════════════════════════════════════════════
   // HELPERS
   // ══════════════════════════════════════════════════════════════════════════
+
+  /// แพทย์ที่มีตารางวันนี้ใน station (cache ตามวัน)
+  Future<List<ScheduledDoctor>> _loadDoctors(String queueType) {
+    final date = QueueDate.today();
+    return _memo(_doctors, '$queueType|$date', () async {
+      final response =
+          await CustomerService.getOneQueueConfigCallQueueByQueueType(
+            context,
+            queueType: queueType,
+            date: date,
+            client: ref.read(httpClientProvider),
+          );
+      if (response.responseEnum != ResponseEnum.success) {
+        throw Exception('getOneQueueConfigCallQueueByQueueType failed');
+      }
+      return response.data.scheduledDoctors;
+    });
+  }
 
   Future<V> _memo<K, V>(
     Map<K, Future<V>> cache,

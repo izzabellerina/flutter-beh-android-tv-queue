@@ -6,12 +6,15 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_android_tv_queue/enum/display_rotation.dart';
 import 'package:flutter_android_tv_queue/pages/queue_mode_page.dart';
 import 'package:flutter_android_tv_queue/provider/common_provider.dart';
 import 'package:flutter_android_tv_queue/pages/login_page.dart';
 import 'package:flutter_android_tv_queue/routes/router_path.dart';
 import 'package:flutter_android_tv_queue/theme/app_theme.dart';
-import 'package:flutter_android_tv_queue/widgets/tv/tv_traversal_policy.dart';
+import 'package:flutter_android_tv_queue/widgets/brand_panel.dart';
+import 'package:flutter_android_tv_queue/widgets/rotated_app.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -26,7 +29,11 @@ void main() {
   // Helpers
   // ═══════════════════════════════════════════════════════════════════
 
-  Future<void> pumpLoginPage(WidgetTester tester, {http.Client? client}) async {
+  Future<void> pumpLoginPage(
+    WidgetTester tester, {
+    http.Client? client,
+    DisplayRotation rotation = DisplayRotation.landscape,
+  }) async {
     // จอ TV 1080p = 960×540 dp
     tester.view.physicalSize = const Size(1920, 1080);
     tester.view.devicePixelRatio = 2;
@@ -56,9 +63,10 @@ void main() {
 
     await tester.pumpWidget(
       ProviderScope(
+        overrides: [displayRotationProvider.overrideWith((ref) => rotation)],
         child: MaterialApp.router(
           routerConfig: router,
-          builder: TvTraversalPolicy.builder,
+          builder: RotatedApp.builder,
           theme: AppTheme.dark,
         ),
       ),
@@ -101,6 +109,19 @@ void main() {
   // ═══════════════════════════════════════════════════════════════════
   // Focus เริ่มต้น
   // ═══════════════════════════════════════════════════════════════════
+
+  testWidgets('แสดงเลขเวอร์ชันของแอป', (tester) async {
+    PackageInfo.setMockInitialValues(
+      appName: 'BEH TV Queue',
+      packageName: 'com.panudet789.flutter_android_tv_queue',
+      version: '1.0.1',
+      buildNumber: '2',
+      buildSignature: '',
+    );
+    await pumpLoginPage(tester);
+
+    expect(find.text('v1.0.1'), findsOneWidget);
+  });
 
   testWidgets('ไม่มีข้อมูลที่จำไว้ → focus ที่ช่องชื่อเข้าใช้งาน', (
     tester,
@@ -213,6 +234,74 @@ void main() {
       expect(find.text('โหมดมืด'), findsOneWidget);
       final prefs = await SharedPreferences.getInstance();
       expect(prefs.getString('THEME_MODE'), 'light');
+    },
+  );
+
+  // ═══════════════════════════════════════════════════════════════════
+  // แนวจอ
+  // ═══════════════════════════════════════════════════════════════════
+
+  testWidgets(
+    'ปุ่มแนวจอข้างปุ่มธีม: กดสลับ แนวนอน ↔ แนวตั้ง (หมุนซ้าย) และบันทึกไว้',
+    (tester) async {
+      await pumpLoginPage(tester);
+      RotatedBox rotated() =>
+          tester.widget<RotatedBox>(find.byType(RotatedBox).first);
+      expect(rotated().quarterTurns, 0);
+
+      // ขึ้นจากช่องชื่อ = ปุ่มธีม → ขวา = ปุ่มแนวจอ
+      await press(tester, LogicalKeyboardKey.arrowUp);
+      await press(tester, LogicalKeyboardKey.arrowRight);
+      await press(tester, LogicalKeyboardKey.select);
+      expect(find.byTooltip('แนวตั้ง'), findsOneWidget);
+      expect(rotated().quarterTurns, 3);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString('DISPLAY_ROTATION'), 'portraitLeft');
+
+      // หมุนแล้ว focus ยังอยู่ที่ปุ่มเดิม — กดอีกทีกลับแนวนอน
+      await press(tester, LogicalKeyboardKey.select);
+      expect(rotated().quarterTurns, 0);
+      expect(find.byTooltip('แนวนอน'), findsOneWidget);
+      expect(prefs.getString('DISPLAY_ROTATION'), 'landscape');
+    },
+  );
+
+  testWidgets(
+    'เปิดแอปแนวนอน แล้วกดเป็นแนวตั้ง → ลูกศรรีโมทยังเลื่อนตามภาพที่เห็น',
+    (tester) async {
+      await pumpLoginPage(tester);
+      await press(tester, LogicalKeyboardKey.arrowUp); // ปุ่มธีม
+      await press(tester, LogicalKeyboardKey.arrowRight); // ปุ่มแนวจอ
+      await press(tester, LogicalKeyboardKey.select); // → แนวตั้ง
+      expect(find.byTooltip('แนวตั้ง'), findsOneWidget);
+
+      // ลงจากหัวการ์ด = ช่องชื่อ → ลงอีก = ช่องรหัส
+      await press(tester, LogicalKeyboardKey.arrowDown);
+      expect(focusedLabel(), 'username');
+      await press(tester, LogicalKeyboardKey.arrowDown);
+      expect(focusedLabel(), 'password');
+      await press(tester, LogicalKeyboardKey.arrowUp);
+      expect(focusedLabel(), 'username');
+    },
+  );
+
+  testWidgets(
+    'หน้า login แนวตั้ง: แบรนด์บน ฟอร์มล่าง ไม่ล้นจอ + ลูกศรลงตามภาพที่เห็น',
+    (tester) async {
+      await pumpLoginPage(tester, rotation: DisplayRotation.portraitLeft);
+
+      final flex = find.ancestor(
+        of: find.byType(BrandPanel),
+        matching: find.byType(Flex),
+      );
+      expect(tester.widget<Flex>(flex.first).direction, Axis.vertical);
+
+      // บนจอจริงช่องรหัสอยู่ "ซ้าย" ของช่องชื่อ แต่คนดูเห็นอยู่ล่าง
+      expect(focusedLabel(), 'username');
+      await press(tester, LogicalKeyboardKey.arrowDown);
+      expect(focusedLabel(), 'password');
+      await press(tester, LogicalKeyboardKey.arrowUp);
+      expect(focusedLabel(), 'username');
     },
   );
 

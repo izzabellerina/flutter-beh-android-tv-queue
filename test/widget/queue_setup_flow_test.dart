@@ -6,6 +6,7 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_android_tv_queue/enum/display_rotation.dart';
 import 'package:flutter_android_tv_queue/helper/queue_date.dart';
 import 'package:flutter_android_tv_queue/helper/shared_preference_helper.dart';
 import 'package:flutter_android_tv_queue/models/login_model.dart';
@@ -14,9 +15,13 @@ import 'package:flutter_android_tv_queue/pages/queue_display_page.dart';
 import 'package:flutter_android_tv_queue/pages/queue_mode_page.dart';
 import 'package:flutter_android_tv_queue/pages/queue_setup_page.dart';
 import 'package:flutter_android_tv_queue/provider/common_provider.dart';
+import 'package:flutter_android_tv_queue/routes/app_route_observer.dart';
 import 'package:flutter_android_tv_queue/routes/router_path.dart';
 import 'package:flutter_android_tv_queue/theme/app_theme.dart';
-import 'package:flutter_android_tv_queue/widgets/tv/tv_traversal_policy.dart';
+import 'package:flutter_android_tv_queue/widgets/queue_slot_form.dart';
+import 'package:flutter_android_tv_queue/widgets/rotated_app.dart';
+import 'package:flutter_android_tv_queue/widgets/tv/tv_orientation_toggle.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -34,6 +39,9 @@ void main() {
   late bool failTypes;
   late FakePlayer player;
   late List<String> voiceRequests;
+
+  /// response ของ get-one (รายชื่อหมอ) — test เปลี่ยนได้กลางทาง (เว็บเปลี่ยนหมอ)
+  late Map<String, dynamic> Function() callQueueBody;
 
   // ═══════════════════════════════════════════════════════════════════
   // Helpers
@@ -56,7 +64,7 @@ void main() {
       } else if (url.contains(
         'get-one-queue-config-call-queue-by-queue-type',
       )) {
-        body = screeningCallQueueResponse();
+        body = callQueueBody();
       } else if (url.contains('get-last-one-queue-calling-voice-text')) {
         body = {
           'data': {
@@ -88,6 +96,7 @@ void main() {
   Future<ProviderContainer> pumpApp(
     WidgetTester tester, {
     String initialLocation = RouterPath.queueMode,
+    DisplayRotation rotation = DisplayRotation.landscape,
   }) async {
     tester.view.physicalSize = const Size(1920, 1080);
     tester.view.devicePixelRatio = 2;
@@ -95,6 +104,7 @@ void main() {
 
     final router = GoRouter(
       initialLocation: initialLocation,
+      observers: [routeObserver],
       routes: [
         GoRoute(
           path: RouterPath.login,
@@ -123,6 +133,7 @@ void main() {
         loginProvider.overrideWith(
           (ref) => LoginModel(data: {'token': 'token_abc'}),
         ),
+        displayRotationProvider.overrideWith((ref) => rotation),
       ],
     );
     addTearDown(container.dispose);
@@ -132,7 +143,7 @@ void main() {
         container: container,
         child: MaterialApp.router(
           routerConfig: router,
-          builder: TvTraversalPolicy.builder,
+          builder: RotatedApp.builder,
           theme: AppTheme.dark,
         ),
       ),
@@ -160,6 +171,7 @@ void main() {
     failTypes = false;
     player = FakePlayer();
     voiceRequests = [];
+    callQueueBody = screeningCallQueueResponse;
     SharedPreferences.setMockInitialValues({});
   });
 
@@ -192,6 +204,21 @@ void main() {
         expect(find.byIcon(Icons.light_mode_outlined), findsOneWidget);
       },
     );
+
+    testWidgets('หน้าเลือกคิวแสดงเลขเวอร์ชันของแอป', (tester) async {
+      PackageInfo.setMockInitialValues(
+        appName: 'BEH TV Queue',
+        packageName: 'com.panudet789.flutter_android_tv_queue',
+        version: '1.0.1',
+        buildNumber: '2',
+        buildSignature: '',
+      );
+      await pumpApp(tester);
+
+      await press(tester, LogicalKeyboardKey.select);
+      expect(find.byType(QueueSetupPage), findsOneWidget);
+      expect(find.text('v1.0.1'), findsOneWidget);
+    });
 
     testWidgets(
       'focus เริ่มที่คิวเดี่ยว → ขวา = คิวคู่ → OK = หน้าตั้งค่า 2 ชุดซ้าย–ขวา',
@@ -347,6 +374,105 @@ void main() {
       );
     });
 
+    /// เลือก แผนกตรวจตา → Screening 1 → พญ. ธนวัฒน์ แล้วเปิดจอคิว
+    Future<ProviderContainer> startWithDoctor(WidgetTester tester) async {
+      final container = await openSingleSetup(tester);
+      await press(tester, LogicalKeyboardKey.select); // TYPE
+      await press(tester, LogicalKeyboardKey.select); // แผนกตรวจตา
+      await press(tester, LogicalKeyboardKey.arrowDown);
+      await press(tester, LogicalKeyboardKey.select); // STATION
+      await press(tester, LogicalKeyboardKey.select); // Screening 1
+      await press(tester, LogicalKeyboardKey.arrowDown);
+      await press(tester, LogicalKeyboardKey.select); // DOCTOR
+      await press(tester, LogicalKeyboardKey.arrowDown);
+      await press(tester, LogicalKeyboardKey.select); // พญ. ธนวัฒน์
+      expect(
+        container.read(queueSlotsProvider).single.doctor?.emp,
+        'EMP000001',
+      );
+
+      await tester.tap(find.text('เริ่มแสดงคิว'));
+      await tester.pumpAndSettle();
+      expect(find.byType(QueueDisplayPage), findsOneWidget);
+      return container;
+    }
+
+    int doctorRequests() => requests
+        .where(
+          (u) =>
+              u.path.contains('get-one-queue-config-call-queue-by-queue-type'),
+        )
+        .length;
+
+    testWidgets(
+      'Back จากจอคิว → โหลดรายชื่อหมอใหม่; เว็บเปลี่ยนหมอแทน → ช่อง DOCTOR ว่าง',
+      (tester) async {
+        final container = await startWithDoctor(tester);
+
+        // ระหว่างจอแสดงคิว เว็บเปลี่ยนหมอใน station เป็นคนอื่น
+        callQueueBody = () {
+          final body = screeningCallQueueResponse();
+          final substitute = employee(
+            id: 2,
+            emp: 'EMP000002',
+            firstname: 'สมชาย',
+            lastname: 'ใจดี',
+          );
+          for (final ch in body['data']['queue_channel'] as List) {
+            if ((ch['queue_config_schedule'] as List).isNotEmpty) {
+              ch['queue_config_schedule'] = [schedule(substitute)];
+            }
+          }
+          return body;
+        };
+        final before = doctorRequests();
+
+        await back(tester);
+        expect(find.byType(QueueSetupPage), findsOneWidget);
+        expect(doctorRequests(), before + 1);
+        expect(container.read(queueSlotsProvider).single.doctor, isNull);
+        expect(find.text('select doctor'), findsOneWidget);
+
+        // เปิด DOCTOR = รายชื่อชุดใหม่ ไม่ยิง API ซ้ำ
+        await tester.tap(find.text('select doctor'));
+        await tester.pumpAndSettle();
+        expect(find.text('พญ. สมชาย ใจดี'), findsOneWidget);
+        expect(find.text('พญ. ธนวัฒน์ แก้วพรหม'), findsNothing);
+        expect(doctorRequests(), before + 1);
+      },
+    );
+
+    testWidgets('Back จากจอคิว → หมอยังอยู่ใน station → คงหมอเดิม', (
+      tester,
+    ) async {
+      final container = await startWithDoctor(tester);
+      final before = doctorRequests();
+
+      await back(tester);
+      expect(doctorRequests(), before + 1);
+      expect(
+        container.read(queueSlotsProvider).single.doctor?.emp,
+        'EMP000001',
+      );
+      expect(find.text('พญ. ธนวัฒน์ แก้วพรหม'), findsOneWidget);
+    });
+
+    testWidgets('เปิด/ปิด dropdown ไม่ทำให้โหลดรายชื่อหมอใหม่', (tester) async {
+      await openSingleSetup(tester);
+      await press(tester, LogicalKeyboardKey.select); // TYPE
+      await press(tester, LogicalKeyboardKey.select); // แผนกตรวจตา
+      await press(tester, LogicalKeyboardKey.arrowDown);
+      await press(tester, LogicalKeyboardKey.select); // STATION
+      await press(tester, LogicalKeyboardKey.select); // Screening 1
+      await press(tester, LogicalKeyboardKey.arrowDown);
+      await press(tester, LogicalKeyboardKey.select); // DOCTOR
+      await back(tester); // ปิด sheet
+      expect(doctorRequests(), 1);
+
+      await press(tester, LogicalKeyboardKey.select); // เปิด DOCTOR อีกครั้ง
+      expect(doctorRequests(), 1);
+    });
+
     testWidgets(
       'เปลี่ยน TYPE → STATION ถูกล้าง และโหลด STATION ของ TYPE ใหม่',
       (tester) async {
@@ -457,5 +583,112 @@ void main() {
       final prefs = await SharedPreferences.getInstance();
       expect(jsonDecode(prefs.getString('QUEUE_SETUP')!)['voice'], isFalse);
     });
+  });
+
+  group('แนวตั้ง', () {
+    Axis flexAround(WidgetTester tester, Finder child) => tester
+        .widget<Flex>(
+          find.ancestor(of: child, matching: find.byType(Flex)).first,
+        )
+        .direction;
+
+    testWidgets(
+      'หน้าเลือกระบบคิว: การ์ดซ้อนบน-ล่าง ลูกศรลง = คิวคู่ → ฟอร์ม 2 ชุดซ้อนบน-ล่าง',
+      (tester) async {
+        await pumpApp(tester, rotation: DisplayRotation.portraitLeft);
+        expect(focusedLabel(), 'mode-single');
+
+        await press(tester, LogicalKeyboardKey.arrowDown);
+        expect(focusedLabel(), 'mode-dual');
+
+        await press(tester, LogicalKeyboardKey.select);
+        expect(find.byType(QueueSetupPage), findsOneWidget);
+        expect(flexAround(tester, find.text('คิวที่ 2')), Axis.vertical);
+        expect(find.text('เริ่มแสดงคิว'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'หน้าตั้งค่าคิวเดี่ยว: ไม่ล้นจอ, เปิด dropdown ได้, ปุ่มแนวจอกดแล้วกลับแนวนอน',
+      (tester) async {
+        final container = await pumpApp(
+          tester,
+          rotation: DisplayRotation.portraitLeft,
+        );
+        await press(tester, LogicalKeyboardKey.select); // คิวเดี่ยว
+        expect(find.byType(QueueSetupPage), findsOneWidget);
+
+        await press(tester, LogicalKeyboardKey.select); // TYPE
+        expect(find.text('แผนกตรวจตา'), findsOneWidget);
+        await back(tester);
+
+        await tester.tap(find.byTooltip('แนวตั้ง'));
+        await tester.pumpAndSettle();
+        expect(
+          container.read(displayRotationProvider),
+          DisplayRotation.landscape,
+        );
+        expect(find.byTooltip('แนวนอน'), findsOneWidget);
+      },
+    );
+
+    bool focusOnOrientationToggle() =>
+        FocusManager.instance.primaryFocus?.context
+            ?.findAncestorWidgetOfExactType<TvOrientationToggle>() !=
+        null;
+
+    testWidgets(
+      'หน้าเลือกระบบคิว: กดปุ่มแนวจอซ้ำ → สลับกลับ ไม่หลุดไปกดการ์ดโหมด',
+      (tester) async {
+        final container = await pumpApp(tester);
+        await press(tester, LogicalKeyboardKey.arrowUp); // ปุ่มธีม
+        await press(tester, LogicalKeyboardKey.arrowRight); // ปุ่มแนวจอ
+        expect(focusOnOrientationToggle(), isTrue);
+
+        await press(tester, LogicalKeyboardKey.select);
+        expect(
+          container.read(displayRotationProvider),
+          DisplayRotation.portraitLeft,
+        );
+        expect(focusOnOrientationToggle(), isTrue);
+
+        await press(tester, LogicalKeyboardKey.select);
+        expect(
+          container.read(displayRotationProvider),
+          DisplayRotation.landscape,
+        );
+        expect(find.byType(QueueSetupPage), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'หน้าตั้งค่า: กดปุ่มแนวจอ → ฟอร์มเดิมไม่ถูกสร้างใหม่ + focus อยู่ที่ปุ่ม',
+      (tester) async {
+        final container = await pumpApp(tester);
+        await press(tester, LogicalKeyboardKey.arrowRight); // คิวคู่
+        await press(tester, LogicalKeyboardKey.select);
+        final formsBefore = [
+          for (final e in find.byType(QueueSlotForm).evaluate())
+            (e as StatefulElement).state,
+        ];
+
+        // เลื่อน focus มาที่ปุ่มแนวจอ แล้วกด OK แบบรีโมท
+        Focus.of(tester.element(find.byIcon(Icons.stay_current_landscape)))
+            .requestFocus();
+        await tester.pumpAndSettle();
+        expect(focusOnOrientationToggle(), isTrue);
+        await press(tester, LogicalKeyboardKey.select);
+        expect(
+          container.read(displayRotationProvider),
+          DisplayRotation.portraitLeft,
+        );
+        expect(focusOnOrientationToggle(), isTrue);
+        final formsAfter = [
+          for (final e in find.byType(QueueSlotForm).evaluate())
+            (e as StatefulElement).state,
+        ];
+        expect(formsAfter, formsBefore);
+      },
+    );
   });
 }

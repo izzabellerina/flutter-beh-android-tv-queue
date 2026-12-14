@@ -19,6 +19,7 @@ import 'package:flutter_android_tv_queue/service/general_service.dart';
 import 'package:flutter_android_tv_queue/service/queue_socket_service.dart';
 import 'package:flutter_android_tv_queue/theme/app_theme.dart';
 import 'package:flutter_android_tv_queue/widgets/queue_board/queue_board_view.dart';
+import 'package:flutter_android_tv_queue/widgets/tv/tv_orientation_toggle.dart';
 import 'package:flutter_android_tv_queue/widgets/tv/tv_theme_toggle.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -139,7 +140,7 @@ class _QueueDisplayPageState extends ConsumerState<QueueDisplayPage>
     return false;
   }
 
-  /// วางปุ่มสลับโหมดมุมขวาบนของ [child] — อยู่ใน RotatedBox เดียวกับบอร์ด ทีวีแนวตั้งจะอ่านตรง
+  /// วางปุ่มแนวจอ + สลับโหมดมุมขวาบนของ [child] (แอปหมุนทั้งแอป ทีวีแนวตั้งจะอ่านตรง)
   Widget _withThemeButton(Widget child) {
     return Stack(
       children: [
@@ -154,7 +155,13 @@ class _QueueDisplayPageState extends ConsumerState<QueueDisplayPage>
               borderRadius: BorderRadius.circular(AppTheme.radius),
               child: Padding(
                 padding: const EdgeInsets.all(6),
-                child: TvThemeToggle(focusNode: _themeButtonFocus),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    TvThemeToggle(focusNode: _themeButtonFocus),
+                    const TvOrientationToggle(compact: true),
+                  ],
+                ),
               ),
             ),
           ),
@@ -230,8 +237,8 @@ class _QueueDisplayPageState extends ConsumerState<QueueDisplayPage>
       return StationBoardModel(
         station: station,
         callQueue: callQueue.data,
-        waiting: lists[0].data,
-        counter: lists[1].data,
+        waiting: StationBoardModel.oldestFirst(lists[0].data),
+        counter: StationBoardModel.oldestFirst(lists[1].data),
       );
     });
   }
@@ -268,21 +275,29 @@ class _QueueDisplayPageState extends ConsumerState<QueueDisplayPage>
   @override
   Widget build(BuildContext context) {
     final mode = ref.watch(queueModeProvider);
-    final rotation = ref.watch(displayRotationProvider);
+    // แอปหมุนทั้งแอปแล้ว (RotatedApp) — หน้านี้แค่จัด layout ตามแนวจอ
+    final portrait = MediaQuery.orientationOf(context) == Orientation.portrait;
 
     final Widget content;
     if (mode == QueueMode.dual) {
+      // แนวนอน = ซ้าย-ขวา, แนวตั้ง = บน-ล่าง
       content = _withThemeButton(
-        Row(
+        Flex(
+          direction: portrait ? Axis.vertical : Axis.horizontal,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             for (var i = 0; i < _controllers.length; i++) ...[
-              if (i > 0) const SizedBox(width: 20),
+              if (i > 0)
+                ColoredBox(
+                  color: Theme.of(context).colorScheme.outline,
+                  child: const SizedBox(width: 2, height: 2),
+                ),
               Expanded(
                 child: QueueBoardView(
                   controller: _controllers[i],
                   doctor: _slots[i].doctor,
                   announcing: _announcer?.announcing,
+                  compact: _slots[i].doctor != null,
                 ),
               ),
             ],
@@ -290,36 +305,28 @@ class _QueueDisplayPageState extends ConsumerState<QueueDisplayPage>
         ),
       );
     } else {
-      final board = QueueBoardView(
-        controller: _controllers.first,
-        doctor: _slots.first.doctor,
-        announcing: _announcer?.announcing,
-        waitingRows: 3,
+      content = _withThemeButton(
+        QueueBoardView(
+          controller: _controllers.first,
+          doctor: _slots.first.doctor,
+          announcing: _announcer?.announcing,
+          // แนวตั้งจอสูง — มีที่ให้คิวรอเพิ่ม 1 แถว
+          waitingRows: portrait ? 3 : 2,
+        ),
       );
-      content = rotation.isPortrait
-          ? RotatedBox(
-              quarterTurns: rotation.quarterTurns,
-              child: _withThemeButton(board),
-            )
-          // คิวเดี่ยวบนทีวีแนวนอน: บอร์ดสัดส่วนแนวตั้งกลางจอ
-          : _withThemeButton(
-              Center(child: AspectRatio(aspectRatio: 0.62, child: board)),
-            );
     }
 
+    // เต็มจอ ไม่เว้นขอบ overscan — ทีวีต้องตั้งโหมดภาพเป็น Just Scan/พอดีจอ
     return Scaffold(
-      body: Padding(
-        padding: AppTheme.overscanPadding,
-        child: Stack(
-          children: [
-            Positioned.fill(child: content),
-            Positioned(
-              top: 6,
-              right: 6,
-              child: _ConnectionDot(status: _socket.status),
-            ),
-          ],
-        ),
+      body: Stack(
+        children: [
+          Positioned.fill(child: content),
+          Positioned(
+            top: 12,
+            right: 12,
+            child: _ConnectionDot(status: _socket.status),
+          ),
+        ],
       ),
     );
   }

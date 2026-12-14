@@ -65,7 +65,7 @@ class QueueBoardColors {
 }
 
 /// จอคิว 1 ชุด เรียงบนลงล่าง: ห้อง → แพทย์ → กำลังตรวจ → คิวรอ → ติดต่อเคาน์เตอร์
-/// ใช้กับคิวคู่ (คอลัมน์ละชุด) และคิวเดี่ยวแนวตั้ง — ขนาดทุกอย่างคิดจากความกว้างที่ได้
+/// ใช้กับคิวคู่ (ชุดละครึ่งจอ) และคิวเดี่ยว ทั้งแนวตั้ง/แนวนอน — ขนาดทุกอย่างคิดจาก [unit]
 class QueueBoardView extends StatelessWidget {
   final QueueBoardController controller;
 
@@ -79,6 +79,9 @@ class QueueBoardView extends StatelessWidget {
   /// เลขที่กำลังประกาศเสียง (null = ปิดเสียง) — ตรงกับกำลังตรวจ → ไฮไลต์
   final ValueListenable<String?>? announcing;
 
+  /// ประหยัดความสูงให้รายการกำลังตรวจ — การ์ดแพทย์ย่อ + หัวข้อบรรทัดเดียว (คิวคู่ที่มีการ์ดแพทย์)
+  final bool compact;
+
   const QueueBoardView({
     super.key,
     required this.controller,
@@ -86,6 +89,7 @@ class QueueBoardView extends StatelessWidget {
     this.waitingRows = 2,
     this.counterRows = 2,
     this.announcing,
+    this.compact = false,
   });
 
   @override
@@ -96,69 +100,79 @@ class QueueBoardView extends StatelessWidget {
       animation: controller,
       builder: (context, _) => LayoutBuilder(
         builder: (context, constraints) {
-          final unit = (constraints.maxWidth / 28).clamp(10.0, 26.0);
+          // ขนาดคิดจากความกว้าง แต่ไม่เกินความสูง/31.5 — บอร์ดกว้างกว่าสูง
+          // (คิวเดี่ยวแนวนอน, คิวคู่แนวตั้ง) ได้สัดส่วนเท่าคิวคู่แนวนอน (479×540) ที่พอดีจอ
+          // แนวเดิม (คิวเดี่ยวแนวตั้ง 540×960, คิวคู่แนวนอน) ยังคิดจากความกว้างเท่าเดิม
+          final unit = min(
+            constraints.maxWidth / 28,
+            constraints.maxHeight / 31.5,
+          ).clamp(10.0, 26.0);
           final board = controller.board;
 
-          return ClipRRect(
-            borderRadius: BorderRadius.circular(unit),
-            child: ColoredBox(
-              color: colors.body,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  _Header(controller: controller, colors: colors, unit: unit),
-                  if (doctor != null)
-                    _DoctorBand(doctor: doctor!, colors: colors, unit: unit),
-                  Expanded(
-                    child: board == null
-                        ? _Loading(
-                            controller: controller,
-                            colors: colors,
-                            unit: unit,
-                          )
-                        : _CurrentQueue(
-                            board: board,
-                            announcing: announcing,
-                            colors: colors,
-                            unit: unit,
-                          ),
+          // เต็มจอ — ไม่มีมุมโค้ง
+          return ColoredBox(
+            color: colors.body,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _Header(controller: controller, colors: colors, unit: unit),
+                if (doctor != null)
+                  _DoctorBand(
+                    doctor: doctor!,
+                    compact: compact,
+                    colors: colors,
+                    unit: unit,
                   ),
+                Expanded(
+                  child: board == null
+                      ? _Loading(
+                          controller: controller,
+                          colors: colors,
+                          unit: unit,
+                        )
+                      : _CurrentQueue(
+                          board: board,
+                          compact: compact,
+                          announcing: announcing,
+                          colors: colors,
+                          unit: unit,
+                        ),
+                ),
+                Padding(
+                  padding: EdgeInsets.fromLTRB(unit, 0, unit, unit * 0.6),
+                  child: Column(
+                    children: [
+                      _QueueBox(
+                        title: 'คิวที่รอ (Waiting)',
+                        items: board?.waiting ?? const [],
+                        rows: waitingRows,
+                        colors: colors,
+                        unit: unit,
+                      ),
+                      SizedBox(height: unit * 0.6),
+                      _QueueBox(
+                        title: 'ติดต่อเคาน์เตอร์ (Contact Counter)',
+                        items: board?.counter ?? const [],
+                        rows: counterRows,
+                        colors: colors,
+                        unit: unit,
+                      ),
+                    ],
+                  ),
+                ),
+                if (controller.error != null && board != null)
                   Padding(
-                    padding: EdgeInsets.fromLTRB(unit, 0, unit, unit * 0.6),
-                    child: Column(
-                      children: [
-                        _QueueBox(
-                          title: 'คิวที่รอ (Waiting)',
-                          items: board?.waiting ?? const [],
-                          rows: waitingRows,
-                          colors: colors,
-                          unit: unit,
-                        ),
-                        SizedBox(height: unit * 0.6),
-                        _QueueBox(
-                          title: 'ติดต่อเคาน์เตอร์ (Contact Counter)',
-                          items: board?.counter ?? const [],
-                          rows: counterRows,
-                          colors: colors,
-                          unit: unit,
-                        ),
-                      ],
-                    ),
-                  ),
-                  if (controller.error != null && board != null)
-                    Padding(
-                      padding: EdgeInsets.only(bottom: unit * 0.4),
-                      child: Text(
-                        controller.error!,
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          fontSize: unit * 0.8,
-                          color: colors.label.withValues(alpha: 0.6),
-                        ),
+                    padding: EdgeInsets.only(bottom: unit * 0.4),
+                    child: Text(
+                      controller.error!,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: unit * 0.8,
+                        color: colors.label.withValues(alpha: 0.6),
                       ),
                     ),
-                ],
-              ),
+                  ),
+              ],
             ),
           );
         },
@@ -241,11 +255,13 @@ class _Header extends StatelessWidget {
 
 class _DoctorBand extends StatelessWidget {
   final EmployeeInfoModel doctor;
+  final bool compact;
   final QueueBoardColors colors;
   final double unit;
 
   const _DoctorBand({
     required this.doctor,
+    required this.compact,
     required this.colors,
     required this.unit,
   });
@@ -262,6 +278,57 @@ class _DoctorBand extends StatelessWidget {
           color: colors.onDoctorBand,
           height: 1.2,
         );
+
+    if (compact) {
+      return Container(
+        color: colors.doctorBand,
+        padding: EdgeInsets.symmetric(horizontal: unit, vertical: unit * 0.25),
+        child: Row(
+          children: [
+            Container(
+              padding: EdgeInsets.all(unit * 0.12),
+              decoration: const BoxDecoration(
+                color: Colors.white,
+                shape: BoxShape.circle,
+              ),
+              child: DoctorAvatar(
+                path: doctor.avatarImagePath,
+                size: unit * 2.3,
+              ),
+            ),
+            SizedBox(width: unit * 0.6),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    doctor.fullnameWithMid,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: style(1.3, weight: FontWeight.w700),
+                  ),
+                  // ยาวกว่าที่ → ย่อทั้งบรรทัด ไม่ตัดคำ
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Row(
+                      children: [
+                        if (doctor.fullnameEnWithMid.isNotEmpty)
+                          Text(doctor.fullnameEnWithMid, style: style(0.85)),
+                        if (doctor.fullnameEnWithMid.isNotEmpty && showLicense)
+                          Text(' · ', style: style(0.85)),
+                        if (showLicense)
+                          Text('License Number : $license', style: style(0.85)),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+    }
 
     return Container(
       color: colors.doctorBand,
@@ -318,12 +385,14 @@ Widget _newNumberTransition(Widget child, Animation<double> animation) =>
 /// กำลังตรวจ — queue_channel ตัวเดียว = เลขใหญ่กลางจอ, หลายตัว = รายการเลขคิว + ชื่อช่อง
 class _CurrentQueue extends StatelessWidget {
   final StationBoardModel board;
+  final bool compact;
   final ValueListenable<String?>? announcing;
   final QueueBoardColors colors;
   final double unit;
 
   const _CurrentQueue({
     required this.board,
+    required this.compact,
     required this.announcing,
     required this.colors,
     required this.unit,
@@ -358,27 +427,44 @@ class _CurrentQueue extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final number = board.current?.publicQueue ?? '';
+    final number = board.current?.displayQueue ?? '';
+    final titleTh = Text(
+      board.currentLabelTh,
+      style: TextStyle(
+        fontSize: unit * 1.6,
+        fontWeight: FontWeight.w700,
+        color: colors.label,
+        height: 1.1,
+      ),
+    );
+    final titleEn = Text(
+      '(${board.currentLabelEn})',
+      style: TextStyle(fontSize: unit * 0.95, color: colors.label),
+    );
 
     return Padding(
       padding: EdgeInsets.symmetric(horizontal: unit, vertical: unit * 0.4),
       child: Column(
         children: [
-          Text(
-            'กำลังตรวจ',
-            style: TextStyle(
-              fontSize: unit * 1.6,
-              fontWeight: FontWeight.w700,
-              color: colors.label,
-              height: 1.1,
-            ),
-          ),
-          Text(
-            '(Providing Care)',
-            style: TextStyle(fontSize: unit * 0.95, color: colors.label),
-          ),
+          if (compact)
+            // ยาวกว่าที่ → ย่อทั้งบรรทัด ไม่ล้น
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  titleTh,
+                  SizedBox(width: unit * 0.5),
+                  titleEn,
+                ],
+              ),
+            )
+          else ...[
+            titleTh,
+            titleEn,
+          ],
           Expanded(
-            child: board.hasMultipleChannels
+            child: board.showsChannelList
                 ? _ChannelList(
                     channels: board.currents,
                     announcing: announcing,
@@ -415,13 +501,13 @@ class _CurrentQueue extends StatelessWidget {
   }
 }
 
-/// queue_channel หลายตัว — ช่องละแถว แสดงครบทุกช่อง ขนาดแถวย่อตามจำนวนช่อง;
+/// กำลังตรวจแบบรายการ — ช่องละแถว แสดงครบทุกช่อง สูงตามจำนวนบรรทัดเลขคิว;
 /// แถวเตี้ยจนอ่านไม่ออก (เช่น คิวคู่ + การ์ดแพทย์ + 4 ช่อง) → แบ่ง 2 คอลัมน์
 class _ChannelList extends StatelessWidget {
-  /// ความสูงแถวต่ำสุดก่อนแบ่ง 2 คอลัมน์ (คูณ unit)
+  /// ความสูงบรรทัดต่ำสุดก่อนแบ่ง 2 คอลัมน์ (คูณ unit)
   static const minRowUnits = 1.8;
 
-  final List<({String channel, AppointmentQueueModel? queue})> channels;
+  final List<ChannelQueues> channels;
   final ValueListenable<String?>? announcing;
   final QueueBoardColors colors;
   final double unit;
@@ -433,6 +519,28 @@ class _ChannelList extends StatelessWidget {
     required this.unit,
   });
 
+  int _lines(ChannelQueues c) =>
+      max(1, (c.queues.length / _QueueBox.columns).ceil());
+
+  int _rowLines(List<ChannelQueues> row) => row.map(_lines).reduce(max);
+
+  /// 2 คอลัมน์: ช่องคิวเดียวจับคู่กัน, ช่องหลายคิวกินเต็มความกว้าง (เลขคิวต้องใช้ที่)
+  List<List<ChannelQueues>> _paired() {
+    final rows = <List<ChannelQueues>>[];
+    for (final c in channels) {
+      final last = rows.lastOrNull;
+      if (c.queues.length <= 1 &&
+          last != null &&
+          last.length == 1 &&
+          last.first.queues.length <= 1) {
+        last.add(c);
+      } else {
+        rows.add([c]);
+      }
+    }
+    return rows;
+  }
+
   @override
   Widget build(BuildContext context) {
     return LayoutBuilder(
@@ -441,46 +549,52 @@ class _ChannelList extends StatelessWidget {
         final top = min(unit * 0.4, constraints.maxHeight * 0.05);
         final space = max(0.0, constraints.maxHeight - top);
 
-        var columns = 1;
-        var rows = channels.length;
-        double gapFor(int rows) => min(unit * 0.45, space / rows * 0.15);
-        double heightFor(int rows) =>
-            min((space - gapFor(rows) * (rows - 1)) / rows, unit * 5.2);
-        if (rows > 1 && heightFor(rows) < unit * minRowUnits) {
-          columns = 2;
-          rows = (channels.length / 2).ceil();
+        double gapOf(int rows) => min(unit * 0.45, space / rows * 0.15);
+        double lineHeightOf(List<List<ChannelQueues>> rows) {
+          final lines = rows.map(_rowLines).reduce((a, b) => a + b);
+          final gaps = gapOf(rows.length) * (rows.length - 1);
+          return min((space - gaps) / lines, unit * 5.2);
         }
-        final gap = gapFor(rows);
-        final rowHeight = heightFor(rows);
 
-        Widget cell(int i) => i < channels.length
-            ? _ChannelRow(
-                channel: channels[i].channel,
-                number: channels[i].queue?.publicQueue ?? '',
-                height: rowHeight,
-                announcing: announcing,
-                colors: colors,
-                unit: unit,
-              )
-            : const SizedBox.shrink();
+        final oneColumn = [
+          for (final c in channels) [c],
+        ];
+        final twoColumns =
+            channels.length > 1 && lineHeightOf(oneColumn) < unit * minRowUnits;
+        final rows = twoColumns ? _paired() : oneColumn;
+        final gap = gapOf(rows.length);
+        final lineHeight = lineHeightOf(rows);
+
+        Widget cell(ChannelQueues c, double height) => _ChannelRow(
+          channel: c.channel,
+          numbers: [for (final q in c.queues) q.displayQueue],
+          height: height,
+          announcing: announcing,
+          colors: colors,
+          unit: unit,
+        );
 
         return Padding(
           padding: EdgeInsets.only(top: top),
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              for (var r = 0; r < rows; r++) ...[
+              for (final (r, row) in rows.indexed) ...[
                 if (r > 0) SizedBox(height: gap),
-                if (columns == 1)
-                  cell(r)
-                else
+                if (twoColumns && row.first.queues.length <= 1)
                   Row(
                     children: [
-                      Expanded(child: cell(r * 2)),
+                      Expanded(child: cell(row.first, lineHeight)),
                       SizedBox(width: unit * 0.45),
-                      Expanded(child: cell(r * 2 + 1)),
+                      Expanded(
+                        child: row.length > 1
+                            ? cell(row.last, lineHeight)
+                            : const SizedBox.shrink(),
+                      ),
                     ],
-                  ),
+                  )
+                else
+                  cell(row.first, lineHeight * _rowLines(row)),
               ],
             ],
           ),
@@ -490,10 +604,11 @@ class _ChannelList extends StatelessWidget {
   }
 }
 
-/// 1 ช่อง: แถบสี | เลขคิว (ชิดซ้าย) ··· ป้ายชื่อช่อง (ชิดขวา)
+/// 1 ช่อง: แถบสี | เลขคิว ··· ป้ายชื่อช่อง (ชิดขวา)
+/// คิวเดียว = เลขใหญ่ชิดซ้าย, หลายคิว = ตาราง 3 คอลัมน์แบบกล่องคิวรอ
 class _ChannelRow extends StatelessWidget {
   final String channel;
-  final String number;
+  final List<String> numbers;
   final double height;
   final ValueListenable<String?>? announcing;
   final QueueBoardColors colors;
@@ -501,16 +616,83 @@ class _ChannelRow extends StatelessWidget {
 
   const _ChannelRow({
     required this.channel,
-    required this.number,
+    required this.numbers,
     required this.height,
     required this.announcing,
     required this.colors,
     required this.unit,
   });
 
-  Widget _row(bool on) {
+  bool get _isGrid => numbers.length > 1;
+
+  /// เลขใหม่ → ขยาย + จางเข้า เฉพาะเลขนั้น
+  Widget _number(String number, double lineHeight, Alignment alignment) {
     final hasQueue = number.isNotEmpty;
+
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 450),
+      transitionBuilder: _newNumberTransition,
+      layoutBuilder: (current, previous) =>
+          Stack(alignment: alignment, children: [...previous, ?current]),
+      child: FittedBox(
+        key: ValueKey(number),
+        fit: BoxFit.scaleDown,
+        alignment: alignment,
+        child: Text(
+          hasQueue ? number : '-',
+          style: TextStyle(
+            fontSize: lineHeight * 0.62,
+            fontWeight: FontWeight.w800,
+            color: colors.number.withValues(alpha: hasQueue ? 1 : 0.4),
+            height: 1.1,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _numbers() {
+    if (!_isGrid) {
+      return _number(numbers.firstOrNull ?? '', height, Alignment.centerLeft);
+    }
+
+    const columns = _QueueBox.columns;
+    final lines = (numbers.length / columns).ceil();
+    return Column(
+      children: [
+        for (var line = 0; line < lines; line++)
+          Expanded(
+            child: Row(
+              children: [
+                for (var c = 0; c < columns; c++)
+                  Expanded(
+                    // เลขย่อเต็มช่องพอดีขอบ — ไม่เว้นระยะจะชนช่องข้าง ๆ ("C0022C0021")
+                    child: line * columns + c < numbers.length
+                        ? Padding(
+                            padding: EdgeInsets.symmetric(
+                              horizontal: unit * 0.4,
+                            ),
+                            child: _number(
+                              numbers[line * columns + c],
+                              height / lines,
+                              Alignment.center,
+                            ),
+                          )
+                        : const SizedBox.shrink(),
+                  ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _row(bool on) {
     final radius = BorderRadius.circular(unit * 0.7);
+    // ป้ายคิดจากความสูง 1 บรรทัด — ช่องหลายบรรทัดป้ายไม่โตตาม
+    final lineHeight =
+        height / max(1, (numbers.length / _QueueBox.columns).ceil());
 
     // ความสูงไม่ animate — AUTO ROTATION สลับ station ที่จำนวนช่องต่างกันจะล้นระหว่างทาง
     return SizedBox(
@@ -533,49 +715,23 @@ class _ChannelRow extends StatelessWidget {
             Container(
               key: on ? const ValueKey('announcing-highlight') : null,
               width: unit * 0.45,
-              color: colors.number.withValues(alpha: hasQueue ? 1 : 0.3),
+              color: colors.number.withValues(
+                alpha: numbers.isNotEmpty ? 1 : 0.3,
+              ),
             ),
             Expanded(
               child: Padding(
                 padding: EdgeInsets.symmetric(
                   horizontal: unit * 0.8,
-                  vertical: height * 0.1,
+                  vertical: lineHeight * 0.1,
                 ),
                 child: Row(
                   children: [
-                    Expanded(
-                      flex: 3,
-                      child: AnimatedSwitcher(
-                        duration: const Duration(milliseconds: 450),
-                        transitionBuilder: _newNumberTransition,
-                        layoutBuilder: (current, previous) => Stack(
-                          alignment: Alignment.centerLeft,
-                          children: [...previous, ?current],
-                        ),
-                        child: FittedBox(
-                          key: ValueKey(number),
-                          fit: BoxFit.scaleDown,
-                          alignment: Alignment.centerLeft,
-                          child: Text(
-                            hasQueue ? number : '-',
-                            style: TextStyle(
-                              fontSize: height * 0.62,
-                              fontWeight: FontWeight.w800,
-                              color: colors.number.withValues(
-                                alpha: hasQueue ? 1 : 0.4,
-                              ),
-                              height: 1.1,
-                              fontFeatures: const [
-                                FontFeature.tabularFigures(),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
+                    // หลายคิวให้ที่เลขคิวมากกว่า — ป้ายย่อตามที่เหลือ
+                    Expanded(flex: _isGrid ? 4 : 3, child: _numbers()),
                     SizedBox(width: unit * 0.6),
                     Expanded(
-                      flex: 2,
+                      flex: _isGrid ? 1 : 2,
                       child: Align(
                         alignment: Alignment.centerRight,
                         // ชื่อช่องยาวกว่าที่ → ย่อทั้งป้าย ไม่ตัดคำ ("ช่...")
@@ -596,7 +752,10 @@ class _ChannelRow extends StatelessWidget {
                               maxLines: 1,
                               softWrap: false,
                               style: TextStyle(
-                                fontSize: (height * 0.4).clamp(0.0, unit * 1.5),
+                                fontSize: (lineHeight * 0.4).clamp(
+                                  0.0,
+                                  unit * 1.5,
+                                ),
                                 fontWeight: FontWeight.w700,
                                 color: colors.onHeader,
                               ),
@@ -618,17 +777,20 @@ class _ChannelRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final listenable = announcing;
-    if (listenable == null || number.isEmpty) return _row(false);
+    if (listenable == null || numbers.isEmpty) return _row(false);
 
     return ValueListenableBuilder<String?>(
       valueListenable: listenable,
-      builder: (context, value, _) => _row(value == number),
+      builder: (context, value, _) => _row(numbers.contains(value)),
     );
   }
 }
 
 class _QueueBox extends StatelessWidget {
   static const columns = 3;
+
+  /// คิวเกินที่ → เพิ่มแถว + คอลัมน์ได้สูงสุดกี่ขั้น (เล็กกว่านี้อ่านจากไกลไม่ออก)
+  static const maxShrinkSteps = 3;
 
   final String title;
   final List<AppointmentQueueModel> items;
@@ -646,11 +808,21 @@ class _QueueBox extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final capacity = rows * columns;
+    // เกินที่ → เพิ่มทีละ 1 แถว + 1 คอลัมน์ ตัวอักษรย่อตามแถว กล่องสูงเท่าเดิม
+    var gridRows = rows;
+    var gridColumns = columns;
+    while (items.length > gridRows * gridColumns &&
+        gridRows < rows + maxShrinkSteps) {
+      gridRows++;
+      gridColumns++;
+    }
+
+    // เกินขนาดเล็กสุดแล้วค่อยใช้ "+N"
+    final capacity = gridRows * gridColumns;
     final overflow = items.length > capacity;
     final shown = overflow ? items.take(capacity - 1).toList() : items;
     final labels = [
-      ...shown.map((e) => e.publicQueue.isNotEmpty ? e.publicQueue : e.queue),
+      ...shown.map((e) => e.displayQueue),
       if (overflow) '+${items.length - shown.length}',
     ];
 
@@ -674,19 +846,19 @@ class _QueueBox extends StatelessWidget {
               color: colors.boxTitle,
             ),
           ),
-          for (var r = 0; r < rows; r++)
+          for (var r = 0; r < gridRows; r++)
             Row(
               children: [
-                for (var c = 0; c < columns; c++)
+                for (var c = 0; c < gridColumns; c++)
                   Expanded(
                     child: Text(
-                      _labelAt(labels, r * columns + c, isFirstRow: r == 0),
+                      _labelAt(labels, r * gridColumns + c, isFirstRow: r == 0),
                       textAlign: TextAlign.center,
                       maxLines: 1,
                       overflow: TextOverflow.fade,
                       softWrap: false,
                       style: TextStyle(
-                        fontSize: unit * 1.55,
+                        fontSize: unit * 1.55 * rows / gridRows,
                         fontWeight: FontWeight.w700,
                         color: colors.boxItem,
                         height: 1.25,

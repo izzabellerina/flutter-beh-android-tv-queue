@@ -4,13 +4,17 @@
 
 import 'dart:convert';
 
+import 'package:flutter_android_tv_queue/enum/display_rotation.dart';
+import 'package:flutter_android_tv_queue/enum/queue_mode.dart';
 import 'package:flutter_android_tv_queue/helper/queue_date.dart';
+import 'package:flutter_android_tv_queue/helper/shared_preference_helper.dart';
 import 'package:flutter_android_tv_queue/models/employee_info_model.dart';
 import 'package:flutter_android_tv_queue/models/queue_config_call_queue_model.dart';
 import 'package:flutter_android_tv_queue/models/queue_config_model.dart';
 import 'package:flutter_android_tv_queue/models/queue_config_type_model.dart';
 import 'package:flutter_android_tv_queue/models/queue_slot_selection.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../fixtures/queue_fixtures.dart';
 
@@ -195,6 +199,115 @@ void main() {
       expect(restored.station?.queueType, 'screening');
       expect(restored.doctor?.emp, 'EMP000001');
       expect(restored.autoRotation, isFalse);
+    });
+  });
+
+  group('แนวจอของทั้งแอป (DISPLAY_ROTATION)', () {
+    Future<DisplayRotation> readWith(Map<String, Object> prefs) {
+      SharedPreferences.setMockInitialValues(prefs);
+      return SharedPreferenceHelper.getDisplayRotation();
+    }
+
+    String legacySetup(String mode, String rotation) =>
+        jsonEncode({'mode': mode, 'slots': const [], 'rotation': rotation});
+
+    test('กดสลับ 2 แบบ: แนวนอน ↔ แนวตั้ง (หมุนซ้าย)', () {
+      expect(DisplayRotation.values, hasLength(2));
+      expect(DisplayRotation.landscape.next, DisplayRotation.portraitLeft);
+      expect(DisplayRotation.portraitLeft.next, DisplayRotation.landscape);
+      expect(DisplayRotation.portraitLeft.quarterTurns, 3);
+      expect(DisplayRotation.landscape.isPortrait, isFalse);
+      expect(DisplayRotation.portraitLeft.isPortrait, isTrue);
+    });
+
+    test('ติดตั้งใหม่ ยังไม่มีค่าอะไร → แนวนอน', () async {
+      expect(await readWith({}), DisplayRotation.landscape);
+    });
+
+    test('บันทึกแล้วอ่านกลับได้ค่าเดิม', () async {
+      SharedPreferences.setMockInitialValues({});
+      await SharedPreferenceHelper.setDisplayRotation(
+        DisplayRotation.portraitLeft,
+      );
+      expect(
+        await SharedPreferenceHelper.getDisplayRotation(),
+        DisplayRotation.portraitLeft,
+      );
+    });
+
+    test('อัปเดตจากเวอร์ชันเดิม: คิวเดี่ยว ทิศไหนก็ตาม → แนวตั้ง', () async {
+      for (final legacy in ['portraitLeft', 'portraitRight', 'landscape']) {
+        expect(
+          await readWith({'QUEUE_SETUP': legacySetup('single', legacy)}),
+          DisplayRotation.portraitLeft,
+          reason: legacy,
+        );
+      }
+    });
+
+    test(
+      'ค่าเก่าหมุนขวา (เลิกใช้) → แนวตั้ง แล้วเขียนทับเป็นค่าปัจจุบัน',
+      () async {
+        expect(
+          await readWith({'DISPLAY_ROTATION': 'portraitRight'}),
+          DisplayRotation.portraitLeft,
+        );
+        final prefs = await SharedPreferences.getInstance();
+        expect(prefs.getString('DISPLAY_ROTATION'), 'portraitLeft');
+      },
+    );
+
+    test(
+      'ย้ายค่าครั้งเดียวแล้วบันทึก: ตั้งค่าคิวใหม่ทีหลัง แนวจอไม่เปลี่ยน',
+      () async {
+        SharedPreferences.setMockInitialValues({
+          'QUEUE_SETUP': legacySetup('single', 'portraitLeft'),
+        });
+        expect(
+          await SharedPreferenceHelper.getDisplayRotation(),
+          DisplayRotation.portraitLeft,
+        );
+
+        // กด "เริ่มแสดงคิว" เป็นคิวคู่ → QUEUE_SETUP ใหม่ไม่มีแนวจอ
+        await SharedPreferenceHelper.setQueueSetup((
+          mode: QueueMode.dual,
+          slots: const [],
+          voiceEnabled: true,
+        ));
+        expect(
+          await SharedPreferenceHelper.getDisplayRotation(),
+          DisplayRotation.portraitLeft,
+        );
+      },
+    );
+
+    test('อัปเดตจากเวอร์ชันเดิม: คิวคู่ → แนวนอน', () async {
+      expect(
+        await readWith({'QUEUE_SETUP': legacySetup('dual', 'portraitRight')}),
+        DisplayRotation.landscape,
+      );
+    });
+
+    test('มีค่าแนวจอบันทึกไว้แล้ว → ใช้ค่านั้น ไม่ดูโหมดคิว', () async {
+      expect(
+        await readWith({
+          'DISPLAY_ROTATION': 'landscape',
+          'QUEUE_SETUP': legacySetup('single', 'portraitLeft'),
+        }),
+        DisplayRotation.landscape,
+      );
+    });
+
+    test('ค่าตั้งคิวที่บันทึกใหม่ ไม่มีแนวจอปนแล้ว', () async {
+      SharedPreferences.setMockInitialValues({});
+      await SharedPreferenceHelper.setQueueSetup((
+        mode: QueueMode.single,
+        slots: const [],
+        voiceEnabled: true,
+      ));
+      final prefs = await SharedPreferences.getInstance();
+      final json = jsonDecode(prefs.getString('QUEUE_SETUP')!) as Map;
+      expect(json.containsKey('rotation'), isFalse);
     });
   });
 }
